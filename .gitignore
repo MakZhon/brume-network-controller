@@ -1,0 +1,18 @@
+# Rust and frontend build outputs
+/target/
+/controller/target/
+/web/node_modules/
+/web/dist/
+# development artifacts
+*.log
+.env
+.env.*
+!.env.example
+# private exports, credentials, production captures
+*.pcap
+*.pcapng
+*.key
+*.pem
+**/secrets/**
+# Windows ADS metadata sometimes copied into WSL
+*:Zone.Identifier

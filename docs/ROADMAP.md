@@ -1,0 +1,104 @@
+# Roadmap — deliver in small, reversible increments
+
+Each stage ends with a review and a concrete acceptance gate. Never combine first-time firewall ownership, engine upgrade and Telegram proxy deployment in one release.
+
+## M0 — Discovery, snapshot, baseline (read-only)
+
+**Goal:** model and prepare read-only discovery tools **offline**. Real-router snapshot deferred until explicitly authorized.
+
+Deliverables:
+- Versioned **fixture schema** for `uname -a`, OpenWrt/GL.iNet metadata, binary and Lua versions, boot services, `iptables-save` (sanitized), route interfaces, queue counters, free memory/flash, procd capabilities. Live capture is out of scope.
+- **Documented assumptions** about `/etc/firewall.user`, `/etc/init.d/zapret-youtube` and queue 200; no SSH or live inventory yet.
+- Written future backup/restoration checklist; do not attempt remote backup in M0.
+- Local fixture set for development; threat/safety checklist.
+
+Acceptance: zero network changes on host and Brume; deterministic fixtures and validated parsers; no remote connection attempts or secrets in repo.
+
+## M1 — Read-only controller + UI (first useful release)
+
+- Rust/Tokio/Axum service developed in local WSL mock mode; `procd` supervision design deferred to later offline integration tests.
+- Embedded static web UI: engine state, matched NFQUEUE counters, interfaces, uptime, CPU/RAM, current profile and release hashes.
+- Loopback-only read-only REST API; mock mode clearly labeled. Production authentication design is mandatory before any LAN exposure.
+- Bounded logs and health history; clear distinction between packet count and verified successful request.
+- Mocked local development and integration tests.
+
+Acceptance: UI works with mock running/stopped `nfqws2`; stopping UI does not alter routing; API listens on loopback only; unit tests and frontend builds pass. Real OpenWrt supervision/auth validation is deferred.
+
+## M2 — Real health probes and incident history
+
+- Router-origin baseline checks labeled OUTPUT-only.
+- Optional lightweight LAN-side probe on Russian PC for real FORWARD-path verification.
+- Independent tests for YouTube homepage/API and video bytes, plus TCP vs QUIC observations.
+- `HEALTHY / SUSPECT / DEGRADED / NETWORK_OUTAGE` incident state machine; incident timeline and retention.
+- On-demand capped packet capture/export, without background payload collection.
+
+Acceptance: simulated WAN loss not misclassified as DPI; video stall detected even if home page returns 200; false positives are visible with evidence.
+
+## M3 — Manual strategy evaluator and safe apply
+
+- Import profiles with engine-version metadata and hashes.
+- Run supervised `blockcheck2` and custom real-video probes, serialize competing tests.
+- Compare champion vs challenger; rank success rate, throughput, latency, resource impact.
+- User-confirmed apply; transactional ownership of **BNC-created** firewall rules only.
+- Mandatory verified auto-rollback and recovery on reboot; audit event for every change.
+
+Acceptance: canary failure restores last-known-good; simulated SSH loss and controller crash do not strand the gateway; pre-existing queue 200 rules not duplicated or deleted.
+
+## M4 — Autonomous recovery (guarded)
+
+- Policy thresholds, hysteresis, cooldown, max retries, alerting.
+- Re-test known successful alternatives before broad search.
+- Separate TCP/QUIC decisions; do not globally block UDP/443 as an automatic first step.
+- Run in recommendation-only mode before enabling unattended apply.
+
+Acceptance: no repeated flip-flopping; no changes during unclassified full Internet outage; user-pinned profile stays pinned; evidence of measurable benefit is recorded.
+
+## M5 — Version manager and Geneva adapter
+
+- Stage complete release bundles, including matching Lua libraries.
+- Trusted source/checksum verification, compatibility preflight, smoke tests, A/B queue isolation where supported.
+- Observe/roll back updates; restore prior version after reboot with pending transaction.
+- Integrate `geneva_c` control/events/evolve as **optional, separate engine**, not simultaneous same-flow middleware.
+- Rate-limit genetic searches to fit the Brume and prefer offline/lab evaluation where practical.
+
+Acceptance: corrupt/unsupported release rejected before activation; failed upgrade returns old release without changing network settings; successful upgrade measured end-to-end.
+
+## M6 — Telegram local proxy and routing providers
+
+- Manage local `tg-ws-proxy-go`, config/secrets, procd supervision, LAN bind, link generation and upstream status.
+- Document one-time client configuration and test message/file paths. Document voice-call limitations.
+- Optional later integration of VPN/WireGuard/AmneziaWG/sing-box and destination-based routing; do not merge until existing OpenWrt21 support is validated.
+
+Acceptance: Telegram proxy can restart independently from zapret; secrets are redacted; disabling it does not affect default routing or YouTube; no WAN-exposed admin endpoints.
+
+## Longer-term (not in scope of first production release)
+
+- User-configurable transport providers influenced by Tor PT architecture.
+- Discord web/voice support, reusable domain/IP catalogs, transport fallback per service.
+- Optional NAS metrics sync and a hosted probe fleet.
+- OpenWrt 24+/nftables backend, tested independently rather than replacing the existing `iptables-legacy` platform adapter.
+
+## Operational safety tests to maintain
+
+| Failure injection | Expected result |
+|---|---|
+| Controller crashes | Normal routing unchanged; procd restarts controller |
+| UI becomes unreachable | No firewall modification; CLI/SSH recovery |
+| `nfqws2` exits | Correctly displayed failure; no wild auto-upgrade |
+| Wrong strategy | Scope-limited experiment; rollback to last-known-good |
+| SSH disconnects | Reversion still fires through supervised daemon |
+| Reboot during pending update | Pending transaction recovered/rolled back before new apply |
+| Engine version mismatches Lua | Staging rejected |
+| General ISP outage | No endless strategy mutations |
+| Telegram proxy crashes | Telegram service isolated; home LAN continues |
+| Hostlist download invalid | Existing list retained |
+| Offloading bypasses NFQUEUE | Warning and unsupported measurement state, not fake success |
+
+## Suggested development order / first sessions
+
+1. Generate `README`, architecture, roadmap and contributor rules; commit.
+2. Implement `platform/inspect` (read-only) using fixture files and tests.
+3. Implement `EngineAdapter.Inspect()` for the current `nfqws2` without stopping it.
+4. Expose read-only `/api/v1/status` and dashboard from the controller.
+5. Build event ring-buffer and incident type model.
+6. Run locally in WSL mock mode; an isolated OpenWrt lab is a future milestone. Do **not** validate on Brume until separately approved.

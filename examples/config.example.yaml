@@ -1,0 +1,25 @@
+# Sample development-only configuration; production integration is disabled.
+controller:
+  mode: mock
+  listen: 127.0.0.1:8787
+  require_auth: false # permitted only on loopback in mock mode
+  event_log_max_mb: 5
+platform:
+  backend: mock
+  firewall_backend: iptables_legacy
+  lan_interface: br-lan
+  wan_interface: eth1
+  existing_queue: 200
+  existing_rules_owned_by_bnc: false
+engine:
+  type: nfqws2
+  args_file: /opt/zapret2/youtube-working.args # fixture metadata, not read live
+health:
+  probe_origin: none
+  lan_probe_enabled: false
+strategy:
+  auto_apply: false
+updates:
+  auto_install: false
+telegram_proxy:
+  enabled: false
