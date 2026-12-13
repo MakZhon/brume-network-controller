@@ -149,7 +149,8 @@ vpn-gateway/
 │   │   ├── domain/                 # typed states, models, errors
 │   │   ├── platform/               # inspector traits, fixtures, later OpenWrt
 │   │   ├── engines/                # nfqws2 read-only adapter, Geneva later
-│   │   ├── health/                 # incident models, later probes
+│   │   ├── health/                 # deterministic incident classifier
+│   │   ├── collector/              # mock replay, RAM metrics, published snapshots (M2B)
 │   │   └── store/                  # bounded in-memory events
 │   └── tests/fixtures/             # fixture-based integration tests
 ├── web/                            # Svelte + TS + Vite static UI

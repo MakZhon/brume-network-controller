@@ -1,4 +1,7 @@
+mod monitoring;
+
 use crate::{
+    collector::{Collector, Scenario as CollectionScenario, Snapshots},
     domain::{Engine, Firewall, InspectError, Observation, System},
     engines::EngineInspector,
     platform::{Inspector, PlatformInspector, Scenario},
@@ -12,22 +15,57 @@ use axum::{
     routing::get,
 };
 use serde::{Deserialize, Serialize};
-use std::{sync::Arc, time::SystemTime};
+use std::{
+    hash::{BuildHasher, RandomState},
+    sync::Arc,
+    time::SystemTime,
+};
 
+#[derive(Clone)]
+struct AppState {
+    history: Arc<History>,
+    snapshots: Snapshots,
+    run_id: Arc<str>,
+}
+
+impl AppState {
+    fn snapshot_id(&self) -> u64 {
+        self.snapshots.borrow().snapshot_id
+    }
+}
+
+/// Standalone router for in-process M1 callers, frozen at the initial demo frame.
 pub fn router() -> Router {
+    let demo = Collector::new(CollectionScenario::Demo).expect("valid embedded demo");
+    with_snapshots(demo.subscribe())
+}
+
+pub fn with_snapshots(snapshots: Snapshots) -> Router {
     let app = Router::new()
         .route("/healthz", get(health))
         .route("/api/v1/status", get(status))
         .route("/api/v1/engines", get(engines))
         .route("/api/v1/firewall", get(firewall))
         .route("/api/v1/system", get(system))
-        .with_state(Arc::new(History::default()));
+        .route("/api/v1/health", get(monitoring::health))
+        .route("/api/v1/incidents", get(monitoring::incidents))
+        .route("/api/v1/metrics", get(monitoring::metrics));
     #[cfg(feature = "dashboard")]
     let app = app
         .route("/", get(asset))
         .route("/assets/{file}", get(asset));
-    app.fallback(|| async { ApiError::NotFound })
-        .method_not_allowed_fallback(|| async { ApiError::Method })
+    app.fallback(
+        |State(state): State<AppState>| async move { ApiError::NotFound(state.snapshot_id()) },
+    )
+    .method_not_allowed_fallback(|State(state): State<AppState>| async move {
+        ApiError::Method(state.snapshot_id())
+    })
+    .with_state(AppState {
+        history: Arc::new(History::default()),
+        snapshots,
+        // Correlation only. The publication counter restarts at 1 on startup.
+        run_id: format!("{:016x}", RandomState::new().hash_one(())).into(),
+    })
 }
 
 fn timestamp() -> u64 {
@@ -43,16 +81,18 @@ struct Envelope<T> {
     source: &'static str,
     freshness: &'static str,
     timestamp: u64,
+    snapshot_id: u64,
     scenario: Scenario,
     data: T,
 }
 
-fn reply<T: Serialize>(scenario: Scenario, timestamp: u64, data: T) -> Response {
+fn reply<T: Serialize>(snapshot_id: u64, scenario: Scenario, timestamp: u64, data: T) -> Response {
     let body = Envelope {
         api_version: "v1",
         source: "mock",
         freshness: "fixture",
         timestamp,
+        snapshot_id,
         scenario,
         data,
     };
@@ -60,31 +100,33 @@ fn reply<T: Serialize>(scenario: Scenario, timestamp: u64, data: T) -> Response 
 }
 
 enum ApiError {
-    Query,
-    Method,
-    NotFound,
+    Query(u64),
+    Method(u64),
+    NotFound(u64),
 }
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        let (status, code, message) = match self {
-            Self::Query => (
+        let (snapshot_id, status, code, message) = match self {
+            Self::Query(id) => (
+                id,
                 StatusCode::BAD_REQUEST,
                 "invalid_query",
                 "Invalid mock scenario or query",
             ),
-            Self::Method => (
+            Self::Method(id) => (
+                id,
                 StatusCode::METHOD_NOT_ALLOWED,
                 "read_only",
                 "Only reads are supported",
             ),
-            Self::NotFound => (StatusCode::NOT_FOUND, "not_found", "Resource not found"),
+            Self::NotFound(id) => (id, StatusCode::NOT_FOUND, "not_found", "Resource not found"),
         };
         (
             status,
             Json(serde_json::json!({
                 "api_version": "v1", "source": "mock", "timestamp": timestamp(),
-                "error": { "code": code, "message": message }
+                "snapshot_id": snapshot_id, "error": { "code": code, "message": message }
             })),
         )
             .into_response()
@@ -100,8 +142,8 @@ struct Options {
 
 type Params = Result<Query<Options>, QueryRejection>;
 
-fn scenario(params: Params) -> Result<Scenario, ApiError> {
-    params.map(|q| q.scenario).map_err(|_| ApiError::Query)
+fn scenario(params: Params, id: u64) -> Result<Scenario, ApiError> {
+    params.map(|q| q.scenario).map_err(|_| ApiError::Query(id))
 }
 
 #[derive(Serialize)]
@@ -113,19 +155,21 @@ struct Status {
     history: Vec<Event>,
 }
 
-async fn status(State(history): State<Arc<History>>, params: Params) -> Result<Response, ApiError> {
-    let scenario = scenario(params)?;
+async fn status(State(state): State<AppState>, params: Params) -> Result<Response, ApiError> {
+    let id = state.snapshot_id();
+    let scenario = scenario(params, id)?;
     let inspector = Inspector(scenario);
     let engine = inspector.nfqws2();
     let firewall = inspector.firewall();
     let timestamp = timestamp();
-    let history = history.record(Event {
+    let history = state.history.record(Event {
         timestamp,
         scenario,
         engine: engine.state,
         firewall: firewall.state,
     });
     Ok(reply(
+        id,
         scenario,
         timestamp,
         Status {
@@ -138,29 +182,48 @@ async fn status(State(history): State<Arc<History>>, params: Params) -> Result<R
     ))
 }
 
-async fn system(params: Params) -> Result<Response, ApiError> {
-    let scenario = scenario(params)?;
-    Ok(reply(scenario, timestamp(), Inspector(scenario).system()))
+async fn system(State(state): State<AppState>, params: Params) -> Result<Response, ApiError> {
+    let id = state.snapshot_id();
+    let scenario = scenario(params, id)?;
+    Ok(reply(
+        id,
+        scenario,
+        timestamp(),
+        Inspector(scenario).system(),
+    ))
 }
 
-async fn engines(params: Params) -> Result<Response, ApiError> {
-    let scenario = scenario(params)?;
-    Ok(reply(scenario, timestamp(), [Inspector(scenario).nfqws2()]))
+async fn engines(State(state): State<AppState>, params: Params) -> Result<Response, ApiError> {
+    let id = state.snapshot_id();
+    let scenario = scenario(params, id)?;
+    Ok(reply(
+        id,
+        scenario,
+        timestamp(),
+        [Inspector(scenario).nfqws2()],
+    ))
 }
 
-async fn firewall(params: Params) -> Result<Response, ApiError> {
-    let scenario = scenario(params)?;
-    Ok(reply(scenario, timestamp(), Inspector(scenario).firewall()))
+async fn firewall(State(state): State<AppState>, params: Params) -> Result<Response, ApiError> {
+    let id = state.snapshot_id();
+    let scenario = scenario(params, id)?;
+    Ok(reply(
+        id,
+        scenario,
+        timestamp(),
+        Inspector(scenario).firewall(),
+    ))
 }
 
-async fn health() -> impl IntoResponse {
+async fn health(State(state): State<AppState>) -> impl IntoResponse {
     Json(serde_json::json!({
-        "api_version": "v1", "source": "mock", "timestamp": timestamp(), "status": "ok"
+        "api_version": "v1", "source": "mock", "timestamp": timestamp(), "status": "ok",
+        "snapshot_id": state.snapshot_id()
     }))
 }
 
 #[cfg(feature = "dashboard")]
-async fn asset(uri: axum::http::Uri) -> Result<Response, ApiError> {
+async fn asset(State(state): State<AppState>, uri: axum::http::Uri) -> Result<Response, ApiError> {
     use include_dir::{Dir, include_dir};
     static WEB: Dir = include_dir!("$CARGO_MANIFEST_DIR/../web/dist");
     let path = match uri.path() {
@@ -173,8 +236,10 @@ async fn asset(uri: axum::http::Uri) -> Result<Response, ApiError> {
         Some("css") => "text/css; charset=utf-8",
         Some("woff2") => "font/woff2",
         Some("svg") => "image/svg+xml",
-        _ => return Err(ApiError::NotFound),
+        _ => return Err(ApiError::NotFound(state.snapshot_id())),
     };
-    let file = WEB.get_file(path).ok_or(ApiError::NotFound)?;
+    let file = WEB
+        .get_file(path)
+        .ok_or_else(|| ApiError::NotFound(state.snapshot_id()))?;
     Ok(([(header::CONTENT_TYPE, content_type)], file.contents()).into_response())
 }

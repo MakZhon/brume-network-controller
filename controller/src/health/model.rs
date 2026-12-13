@@ -1,25 +1,28 @@
+use serde::Serialize;
 use std::collections::{BTreeMap, VecDeque};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Path {
     Output,
     Forward,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Family {
     V4,
     V6,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub struct StreamKey {
     pub probe_id: String,
     pub path: Path,
     pub family: Family,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub struct Revision(pub u64);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -41,7 +44,8 @@ pub enum Series {
     Service(Target, Transport),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Failure {
     Unspecified,
     Timeout,
@@ -49,7 +53,8 @@ pub enum Failure {
     BaselineDown,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum UnknownReason {
     Missing,
     ExpiredMedia,
@@ -66,8 +71,9 @@ pub enum Outcome {
     UnsupportedTransport,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Measurement {
+    #[serde(flatten)]
     pub outcome: Outcome,
     pub http_code: Option<u16>,
     pub ttfb_ms: Option<u32>,
@@ -116,7 +122,8 @@ pub struct Policy {
     pub stale_after_s: u64,
 }
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Status {
     #[default]
     Unknown,
@@ -128,20 +135,21 @@ pub enum Status {
     NetworkOutage,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Stamp {
     pub seq: u64,
     pub observed_at: u64,
     pub received_at: u64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Raw {
     Controls([Measurement; 2]),
     Service(Option<Measurement>),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Sample {
     pub stamp: Stamp,
     pub raw: Raw,
@@ -150,7 +158,7 @@ pub struct Sample {
 }
 
 /// Unique by construction: revisions and accepted sequence numbers only advance.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct IncidentId {
     pub stream: StreamKey,
     pub revision: Revision,
@@ -158,14 +166,15 @@ pub struct IncidentId {
     pub opened_seq: u64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(tag = "event", content = "detail", rename_all = "snake_case")]
 pub enum Change {
     Opened(Failure),
     Recovered,
     Superseded { by: Revision },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Transition {
     pub id: IncidentId,
     pub change: Change,
@@ -175,7 +184,7 @@ pub struct Transition {
     pub evidence: Vec<Sample>,
 }
 
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize)]
 pub struct SeriesState {
     pub status: Status,
     pub active: Option<IncidentId>,

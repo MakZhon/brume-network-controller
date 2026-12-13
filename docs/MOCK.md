@@ -30,11 +30,12 @@
 
 ## Как читать ответы
 
-Успешные `/api/v1/*` возвращают `api_version: "v1"`, `source: "mock"`, `freshness: "fixture"`,
+Успешные ответы M1 (`status`, `engines`, `firewall`, `system`) возвращают `api_version: "v1"`, `source: "mock"`, `freshness: "fixture"`,
 `timestamp` (Unix, миллисекунды на момент чтения), `scenario` и `data`. Время не говорит о
 свежести состояния реального устройства. Все разделы сводки относятся к одному сценарию.
 Каждая запись `history` имеет собственный `scenario` и время. `/healthz` — краткий ответ
-с `status: "ok"`, версией, источником и временем.
+с `status: "ok"`, версией, источником и временем. С M2B в JSON добавлен `snapshot_id`
+последней публикации [фонового сборщика](M2B_RUST.md). Он не нумерует чтения M1.
 
 ```json
 {"state":"known","value":0}
@@ -57,7 +58,7 @@
 Ошибки запросов: 400 `invalid_query`, 404 `not_found`, 405 `read_only`. Пример:
 
 ```json
-{"api_version":"v1","source":"mock","timestamp":1796083200000,"error":{"code":"invalid_query","message":"Invalid mock scenario or query"}}
+{"api_version":"v1","source":"mock","snapshot_id":1,"timestamp":1796083200000,"error":{"code":"invalid_query","message":"Invalid mock scenario or query"}}
 ```
 
 ## Как читать код Rust
@@ -77,7 +78,7 @@
    конкретного измерения преобразуем через `From` (`.into()`) в `Observation::Unknown`.
    `match` требует рассмотреть и успешные, и ошибочные варианты.
 5. Tokio выполняет асинхронный HTTP и ждёт `Ctrl+C` на одном потоке. Разбор коротких строк
-   синхронный, фоновых задач сбора нет. `Arc<History>` позволяет обработчикам совместно
+   синхронный, fixtures M1 независимы от сборщика M2B. `Arc<History>` позволяет обработчикам совместно
    владеть журналом. `Mutex` защищает `VecDeque` только при добавлении и копировании максимум
    32 записей, ни один `.await` не удерживает блокировку. Журнал исчезает при перезапуске.
 6. `tower::ServiceExt::oneshot` позволяет тестировать маршруты без сервера и сокетов.

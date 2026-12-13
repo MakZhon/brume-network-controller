@@ -1,6 +1,6 @@
 # Brume Network Controller (BNC)
 
-**Status: M0 + M1 — локальная read-only демонстрация в WSL. Данные исключительно MOCK.**
+**Status: M0–M2B — локальная read-only демонстрация в WSL. Данные исключительно MOCK.**
 Production Brume не требуется. Планы последующих этапов ниже не являются возможностями текущей сборки.
 
 A small, self-hosted control plane for the GL.iNet Brume 3 (GL-MT5000), starting with the existing zapret2 installation. The local demo displays synthetic OpenWrt snapshots. Future milestones are described in [the roadmap](docs/ROADMAP.md).
@@ -44,6 +44,30 @@ npm --prefix web run dev
 (по умолчанию `8787`). Любой другой режим или адрес отклоняется до привязки сокета.
 Для отдельного Vite используйте стандартный порт API. `examples/config.example.yaml` — эскиз, YAML не загружается.
 
+### M2B: фоновый сборщик
+
+При `make dev` и запуске release сборщик стартует вместе с HTTP-сервером. Первый
+снимок создаётся сразу, затем каждые 30 секунд. Сценарий выбирается **при старте**:
+
+```bash
+BNC_SCENARIO=demo make dev
+```
+
+Варианты: `demo` (по умолчанию), `quic_only`, `network_only`, `revision_change`,
+`retention`. Все последовательности конечны. Через 90 секунд после последнего
+замера наблюдавшийся поток становится `stale`. Меню MOCK в Dashboard выбирает только
+fixtures M1. Снимки M2B доступны через GET:
+
+```bash
+curl --noproxy '*' http://127.0.0.1:8787/api/v1/health
+curl --noproxy '*' http://127.0.0.1:8787/api/v1/incidents
+curl --noproxy '*' 'http://127.0.0.1:8787/api/v1/metrics?window=1h'
+curl --noproxy '*' 'http://127.0.0.1:8787/api/v1/metrics?window=24h'
+```
+
+Как читать `snapshot_id`, интервалы, пропуски и причины переходов:
+[docs/M2B_RUST.md](docs/M2B_RUST.md). О модели без таймеров: [docs/M2A_RUST.md](docs/M2A_RUST.md).
+
 ### Проверки и сборка
 
 ```bash
@@ -56,7 +80,7 @@ make build  # npm run build + release со встроенным UI для тек
 `cargo` можно вызывать отдельно из `controller/`, а `npm run build` — из `web/`.
 При сборке Rust без `dashboard` каталог `web/dist` не требуется; доступны только API и `/healthz`.
 
-### API v1
+### API v1 — совместимость M1
 
 | GET | Содержимое |
 |---|---|
@@ -72,7 +96,7 @@ curl --noproxy '*' 'http://127.0.0.1:8787/api/v1/status?scenario=stopped'
 curl --noproxy '*' 'http://127.0.0.1:8787/api/v1/firewall?scenario=unsupported'
 ```
 
-У всех `/api/v1/*` есть необязательный `scenario`: `running` (по умолчанию), `stopped`,
+У четырёх маршрутов `/api/v1/` из таблицы M1 есть необязательный `scenario`: `running` (по умолчанию), `stopped`,
 `multiple`, `no_queue`, `missing_commands`, `malformed`, `unsupported`. Контракт ответов,
 формат fixtures, границы достоверности, пояснения Rust и план сборки ARM64 — в [docs/MOCK.md](docs/MOCK.md).
 
