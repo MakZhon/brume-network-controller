@@ -5,6 +5,7 @@ These are external upstream projects, not vendored source. Claims below are base
 | Repository | What it contains / what we want | Reuse mode | Timing |
 |---|---|---|---|
 | https://github.com/bol-van/zapret2 | `nfqws2`, Lua strategies, hostlists, `blockcheck2`, native engine and reference tests | External dependency + new adapter | M0–M3 |
+| [DanielLavrushin/b4](https://github.com/DanielLavrushin/b4/tree/c0e524073bfbdd31ef888462285d7e7376897960) | [Watchdog](https://docs.b4core.app/docs/watchdog/), metric windows, revision checks, [Discovery history](https://docs.b4core.app/docs/internals/discovery/) and a client diagnostics model | Design reference only. Independent Rust implementation. No B4 runtime or copied code. See [M2](BNC_M2.md). | M2–M4 |
 | https://github.com/avatarDD/geneva_c | Genetic DPI strategy engine, fitness/evolve, JSONL telemetry, control socket | Optional external engine with separate adapter; don't copy strategy syntax into zapret2 | M5 |
 | https://github.com/avatarDD/zapret-gui | Router dashboard, engine selection, proxy routing and Telegram management ideas | Study design; targeted inspiration; no whole-codebase transplant | M1, M5–M6 |
 | https://github.com/mqclass/zapret2-gui | Windows supervisor, health watchdog, auto-choice and UI/service separation | Study process supervision and scoring; not install Tauri on router | M1–M4 |

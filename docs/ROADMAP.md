@@ -24,19 +24,24 @@ Acceptance: zero network changes on host and Brume; deterministic fixtures and v
 
 Acceptance: UI works with mock running/stopped `nfqws2`; stopping UI does not alter routing; API listens on loopback only; unit tests and frontend builds pass. Real OpenWrt supervision/auth validation is deferred.
 
-## M2 — Real health probes and incident history
+## M2 — Service health and incidents
 
-- Router-origin baseline checks labeled OUTPUT-only.
-- Optional lightweight LAN-side probe on Russian PC for real FORWARD-path verification.
-- Independent tests for YouTube homepage/API and video bytes, plus TCP vs QUIC observations.
-- `HEALTHY / SUSPECT / DEGRADED / NETWORK_OUTAGE` incident state machine; incident timeline and retention.
-- On-demand capped packet capture/export, without background payload collection.
+The [M2 plan](BNC_M2.md) describes the proposal. [M2A task](OPENCODE_M2A.md) and [20 example traces](M2_CASES.json) are planning inputs. Applying this documentation grants no access to production, starts no implementation work and leaves the M1 contract intact.
 
-Acceptance: simulated WAN loss not misclassified as DPI; video stall detected even if home page returns 200; false positives are visible with evidence.
+| Step | Scope | Acceptance |
+|---|---|---|
+| M2A | Deterministic Rust model and fixture replay | Detect path-specific incidents, reject duplicate and stale revisions, distinguish missing data and recovery. No real I/O. |
+| M2B | Independent mock sampler, bounded RAM aggregates and read-only views | Progress without a browser. Repeated GETs add zero samples. Validate retention with virtual time. |
+| M2C | Svelte health matrix, evidence and incident timeline | Label mock data, scope and freshness. A stalled video is visible while the homepage still works. |
+| M2D | Future isolated lab and optional client-side verification | Check actual media bytes, HTTP/3 versus TCP and router OUTPUT versus client FORWARD. Measure resource use. A live Brume or LAN probe requires separate authorization. |
+
+Keep M2A–C on deterministic data and loopback only. Reserve optional capped capture/export for a separate diagnostic decision after lab validation. No always-on collection or automatic remediation. A failed control group on one path must never be reported as proof of provider blocking.
 
 ## M3 — Manual strategy evaluator and safe apply
 
 - Import profiles with engine-version metadata and hashes.
+- Keep a registry of previously successful profiles. Only compare results for equivalent targets, paths and transports. Inconclusive runs and common outages must not penalize a profile.
+- Check the expected configuration revision before any future write or rollback. Preserve intervening operator changes.
 - Run supervised `blockcheck2` and custom real-video probes, serialize competing tests.
 - Compare champion vs challenger; rank success rate, throughput, latency, resource impact.
 - User-confirmed apply; transactional ownership of **BNC-created** firewall rules only.

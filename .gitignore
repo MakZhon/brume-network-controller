@@ -3,6 +3,9 @@
 /controller/target/
 /web/node_modules/
 /web/dist/
+/web/.vite/
+/web/coverage/
+/web/test-results/
 # development artifacts
 *.log
 .env

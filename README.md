@@ -1,8 +1,80 @@
 # Brume Network Controller (BNC)
 
-**Status:** architecture / planning; no production installation has been performed.
+**Status: M0 + M1 — локальная read-only демонстрация в WSL. Данные исключительно MOCK.**
+Production Brume не требуется. Планы последующих этапов ниже не являются возможностями текущей сборки.
 
-A small, self-hosted control plane for the GL.iNet Brume 3 (GL-MT5000), starting with the existing zapret2 installation. BNC monitors connectivity, tests and compares DPI-bypass strategies, maintains a known-good configuration, offers a local web dashboard, manages engine updates with rollback, and later controls an optional local Telegram proxy and transport-based routing.
+A small, self-hosted control plane for the GL.iNet Brume 3 (GL-MT5000), starting with the existing zapret2 installation. The local demo displays synthetic OpenWrt snapshots. Future milestones are described in [the roadmap](docs/ROADMAP.md).
+
+## Запуск в WSL Ubuntu
+
+Нужны `make`, системный C-линкер (`build-essential`), Rust stable с `rustfmt` и `clippy`,
+Node.js 22.13+ (ветка 22 LTS) с npm. Проверено на Ubuntu 24.04, Rust 1.100.1, Node 22.24.0.
+Если инструментов ещё нет, установите [rustup](https://rustup.rs/) и [Node.js для Linux](https://nodejs.org/en/download)
+внутри WSL. В текущей среде инструменты уже есть в `~/.cargo/bin` и `~/.local/node22/bin`;
+Makefile ищет и в этих каталогах. Из корня репозитория:
+
+```bash
+export PATH="$HOME/.cargo/bin:$HOME/.local/node22/bin:$PATH"
+rustup component add rustfmt clippy
+cargo fetch --locked --manifest-path controller/Cargo.toml
+npm --prefix web ci --no-audit --no-fund
+make dev
+```
+
+Для установки зависимостей нужен доступ к реестрам пакетов. **После установки** достаточно `make dev`.
+Откройте **http://127.0.0.1:8787/**. Vite собирает статику, Rust встраивает её в исполняемый файл
+с feature `dashboard`. Сервис отдаёт UI и API с одного адреса, без CDN и Node.js во время работы.
+Остановка — `Ctrl+C`. После правок UI повторите `make dev`.
+
+В меню **MOCK** выберите сценарий, например «Процесс остановлен». Это параметр одного GET-запроса:
+правила могут остаться видимыми при отсутствии процесса. «Обновить» повторно читает тот же снимок.
+Время в интерфейсе — время чтения. «Система» показывает процессы, версии, хеши и детали платформы;
+«Журнал» — последние 32 чтения статуса в памяти текущего процесса.
+
+Для разработки с горячей перезагрузкой вместо `make dev` запустите в двух терминалах:
+
+```bash
+# Терминал 1: только API
+cargo run --locked --manifest-path controller/Cargo.toml
+# Терминал 2: http://127.0.0.1:5173/ с проксированием /api/ на 127.0.0.1:8787
+npm --prefix web run dev
+```
+
+Контроллер принимает только `BNC_MODE=mock` (по умолчанию) и `BNC_LISTEN=127.0.0.1:<порт>`
+(по умолчанию `8787`). Любой другой режим или адрес отклоняется до привязки сокета.
+Для отдельного Vite используйте стандартный порт API. `examples/config.example.yaml` — эскиз, YAML не загружается.
+
+### Проверки и сборка
+
+```bash
+make lint   # cargo fmt --check, cargo clippy --all-targets -- -D warnings, svelte-check
+make test   # cargo test и тесты Node
+make build  # npm run build + release со встроенным UI для текущей WSL
+./controller/target/release/brume-controller
+```
+
+`cargo` можно вызывать отдельно из `controller/`, а `npm run build` — из `web/`.
+При сборке Rust без `dashboard` каталог `web/dist` не требуется; доступны только API и `/healthz`.
+
+### API v1
+
+| GET | Содержимое |
+|---|---|
+| `/healthz` | Жив ли HTTP-сервис; не проверяет доступность сети |
+| `/api/v1/status` | Сводка `system`, `engines`, `firewall`, `playback`, `history` |
+| `/api/v1/system` | Платформа, интерфейсы, CPU, RAM, uptime |
+| `/api/v1/engines` | Массив: `nfqws2`, версии, процессы и владение |
+| `/api/v1/firewall` | Backend, наличие правил для очереди 200 в `FORWARD`, счётчики |
+
+```bash
+curl --noproxy '*' http://127.0.0.1:8787/healthz
+curl --noproxy '*' 'http://127.0.0.1:8787/api/v1/status?scenario=stopped'
+curl --noproxy '*' 'http://127.0.0.1:8787/api/v1/firewall?scenario=unsupported'
+```
+
+У всех `/api/v1/*` есть необязательный `scenario`: `running` (по умолчанию), `stopped`,
+`multiple`, `no_queue`, `missing_commands`, `malformed`, `unsupported`. Контракт ответов,
+формат fixtures, границы достоверности, пояснения Rust и план сборки ARM64 — в [docs/MOCK.md](docs/MOCK.md).
 
 ## Current development policy (December 2026)
 
@@ -105,4 +177,5 @@ These are *starting assumptions* from earlier diagnostics, not immutable facts. 
 
 ## What the repository currently contains
 
-This bundle is a project **specification and directory skeleton**, not a working daemon, installer or UI. The scaffold's directories deliberately contain `.gitkeep` placeholders until features are implemented.
+`controller/` contains the Rust service, tests and embedded fixtures; `web/` contains the Svelte dashboard.
+`docs/` covers the mock implementation and future architecture. Packaging and production integration are deferred.

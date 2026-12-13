@@ -1,0 +1,4 @@
+  PID USER       VSZ STAT COMMAND
+    1 root      1440 S    /sbin/procd
+ 1824 nobody   12016 S    /opt/zapret2/nfqws2 @/opt/zapret2/youtube-working.args
+ 2139 root      1312 R    ps

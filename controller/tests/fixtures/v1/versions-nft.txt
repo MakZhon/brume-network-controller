@@ -1,0 +1,3 @@
+nfqws2 0.9.3
+Lua 5.4.6
+iptables v1.8.9 (nf_tables)

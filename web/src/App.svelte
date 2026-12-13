@@ -1,0 +1,127 @@
+<script lang="ts">
+  import { onMount } from 'svelte'
+  import {
+    AlertCircle, ChevronDown, FlaskConical, History, LayoutDashboard,
+    LockKeyhole, RefreshCw, Server, Clock3, LoaderCircle,
+  } from '@lucide/svelte'
+  import { loadStatus, scenarios, type Scenario, type Snapshot } from './api'
+  import { engineLabel, queueLabel, time } from './display'
+  import Overview from './Overview.svelte'
+  import System from './System.svelte'
+  import './style.css'
+
+  const tabs = [
+    { name: 'Обзор', icon: LayoutDashboard, title: 'Обзор сети' },
+    { name: 'Система', icon: Server, title: 'Система' },
+    { name: 'Журнал', icon: History, title: 'Журнал снимков' },
+  ]
+  let tab = $state(0)
+  let scenario = $state<Scenario>('running')
+  let snapshot = $state<Snapshot>()
+  let loading = $state(false)
+  let error = $state('')
+
+  async function refresh() {
+    if (loading) return
+    loading = true
+    error = ''
+    if (scenario !== snapshot?.scenario) snapshot = undefined
+    try {
+      snapshot = await loadStatus(scenario)
+    } catch {
+      error = 'Не удалось получить mock-снимок. Проверьте локальный API на 127.0.0.1 и повторите запрос.'
+    } finally {
+      loading = false
+    }
+  }
+
+  onMount(() => { void refresh() })
+</script>
+
+<header>
+  <div class="container header-content">
+    <div class="brand">
+      <svg width="37" height="40" viewBox="0 0 38 40" fill="none" aria-hidden="true">
+        <path d="M2 25 19 34 36 25V30L19 39 2 30Z" fill="#9283fa"/>
+        <path d="M2 17 19 26 36 17V22L19 31 2 22Z" fill="#7562f3"/>
+        <path d="M2 10 19 1 36 10V14L19 23 2 14Z" fill="#5a45df"/>
+        <path d="M2 10 19 1 36 10 19 19Z" fill="#7864ff"/>
+        <path d="M12 10 19 6.3 26 10 19 13.7Z" fill="white"/>
+      </svg>
+      <span>Brume</span><span class="byline">Network Controller</span>
+    </div>
+    <nav aria-label="Разделы">
+      {#each tabs as item, i}
+        <button aria-current={tab === i ? 'page' : undefined} onclick={() => tab = i}>
+          <item.icon size={17} />{item.name}
+        </button>
+      {/each}
+    </nav>
+    <div class="mode">
+      <span class="lock"><LockKeyhole size={15} />Только чтение</span>
+      <label class="mock">
+        <FlaskConical size={16}/> MOCK <ChevronDown size={14}/>
+        <select aria-label="Сценарий MOCK" title="Выберите тестовый снимок" disabled={loading}
+          value={scenario} onchange={(e) => { scenario = e.currentTarget.value as Scenario; void refresh() }}>
+          {#each Object.entries(scenarios) as [id, label]}
+            <option value={id}>{label}</option>
+          {/each}
+        </select>
+      </label>
+    </div>
+  </div>
+</header>
+
+<main class="container">
+  <div class="title-row">
+    <h1>{tabs[tab].title}</h1>
+    <div class="timestamp" aria-live="polite">
+      {#if snapshot}
+        <Clock3 size={15}/>
+        {error ? 'Последний снимок' : 'Обновлено в'} {time(snapshot.timestamp)}
+      {/if}
+    </div>
+    <button class="refresh" onclick={refresh} disabled={loading}>
+      <RefreshCw size={16} class={loading ? 'spin' : ''}/>{loading ? 'Загрузка…' : 'Обновить'}
+    </button>
+  </div>
+  {#if scenario !== 'running'}<p class="notice">MOCK · {scenarios[scenario]}</p>{/if}
+  {#if error}
+    <p class="notice error" role="alert"><AlertCircle size={18}/>{error}
+      {snapshot ? 'Показаны данные предыдущего запроса.' : ''}
+    </p>
+  {/if}
+  {#if snapshot}
+    {#if tab === 0}
+      <Overview data={snapshot.data} />
+    {:else if tab === 1}
+      <System data={snapshot.data}/>
+    {:else}
+      <section class="card journal">
+        <h2><History />Запросы к локальному API</h2>
+        <p>Последние 32 чтения статуса с момента запуска контроллера. Время указано для запроса, данные взяты из fixtures.</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Время</th><th>Сценарий MOCK</th><th>nfqws2</th><th>NFQUEUE</th></tr></thead>
+            <tbody>
+              {#each snapshot.data.history as event}
+                <tr>
+                  <td>{new Date(event.timestamp).toLocaleString('ru-RU')}</td>
+                  <td>{scenarios[event.scenario]}</td>
+                  <td>{engineLabel[event.engine]}</td>
+                  <td>{queueLabel[event.firewall]}</td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    {/if}
+    <footer>
+      <span><FlaskConical size={15}/> Источник: MOCK · {scenarios[scenario]}</span>
+      <span>Локальный API v1</span>
+    </footer>
+  {:else if loading}
+    <div class="loading" role="status"><LoaderCircle class="spin"/>Чтение локального снимка…</div>
+  {/if}
+</main>

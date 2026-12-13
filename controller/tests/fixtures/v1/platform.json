@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "model": "GL.iNet Brume 3",
+  "board": "GL-MT5000",
+  "uname": "Linux mock-gateway 5.4.238 #1 SMP aarch64 GNU/Linux",
+  "firmware": "4.7.2",
+  "openwrt": "21.02.7",
+  "cpu": "MediaTek MT7981B",
+  "cores": 2,
+  "lan": "br-lan",
+  "wan": "eth1",
+  "flash_free_kib": 86016,
+  "procd_capabilities": ["service.list", "respawn"],
+  "boot_service": "/etc/init.d/zapret-youtube",
+  "firewall_script": "/etc/firewall.user",
+  "profile_sha256": "a61fd08ee09d71ccfe86d84ad2751dadf3521e895c5e1df8d3ed71b28d33faff",
+  "release_sha256": "ed509efd363a6aeb84b3f3c30a70cbf4f3d9d0970ebfb09aaf6abce81733df11"
+}

@@ -1,0 +1,4 @@
+*mangle
+:FORWARD ACCEPT [0:0]
+[?:128] -A FORWARD -p tcp -j NFQUEUE --queue-num 200
+COMMIT

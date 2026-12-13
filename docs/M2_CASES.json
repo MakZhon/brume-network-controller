@@ -1,0 +1,365 @@
+{
+  "schema_version": 1,
+  "initial_revision": "r1",
+  "stale_after_s": 90,
+  "window": 5,
+  "open_failures": 3,
+  "recovery_passes": 3,
+  "streams": {
+    "pc": {
+      "probe_id": "client_a",
+      "path": "forward",
+      "family": "v4"
+    },
+    "pc6": {
+      "probe_id": "client_a",
+      "path": "forward",
+      "family": "v6"
+    },
+    "phone": {
+      "probe_id": "client_b",
+      "path": "forward",
+      "family": "v4"
+    },
+    "router": {
+      "probe_id": "router_a",
+      "path": "output",
+      "family": "v4"
+    }
+  },
+  "cases": [
+    {
+      "id": "no_data",
+      "purpose": "Нет наблюдений от клиентов",
+      "events": [],
+      "expect": {
+        "accepted_cycles": 0,
+        "ignored_cycles": 0,
+        "series": {"pc.video_tcp": {"status": "unknown", "active": false}, "phone.video_tcp": {"status": "unknown", "active": false}},
+        "transitions": []
+      }
+    },
+    {
+      "id": "web_ok_video_stalls",
+      "purpose": "Страница и API отвечают, получение медиаданных по TCP останавливается",
+      "events": [
+        {"kind": "cycle", "at_s": 0, "stream": "pc", "revision": "r1", "seq": 1, "controls": ["pass", "pass"], "checks": {"video_tcp": "fail", "web_tcp": "pass", "api_tcp": "pass"}, "reasons": {"video_tcp": "stall"}},
+        {"kind": "cycle", "at_s": 30, "stream": "pc", "revision": "r1", "seq": 2, "controls": ["pass", "pass"], "checks": {"video_tcp": "fail", "web_tcp": "pass", "api_tcp": "pass"}, "reasons": {"video_tcp": "stall"}},
+        {"kind": "cycle", "at_s": 60, "stream": "pc", "revision": "r1", "seq": 3, "controls": ["pass", "pass"], "checks": {"video_tcp": "fail", "web_tcp": "pass", "api_tcp": "pass"}, "reasons": {"video_tcp": "stall"}}
+      ],
+      "expect": {
+        "accepted_cycles": 3,
+        "ignored_cycles": 0,
+        "series": {"pc.network": {"status": "healthy", "active": false}, "pc.web_tcp": {"status": "healthy", "active": false}, "pc.api_tcp": {"status": "healthy", "active": false}, "pc.video_tcp": {"status": "degraded", "active": true}},
+        "transitions": [{"at_s": 60, "series": "pc.video_tcp", "event": "opened"}]
+      }
+    },
+    {
+      "id": "quic_only",
+      "purpose": "TCP работает, QUIC нестабилен",
+      "events": [
+        {"kind": "cycle", "at_s": 0, "stream": "pc", "revision": "r1", "seq": 1, "controls": ["pass", "pass"], "checks": {"video_quic": "fail", "video_tcp": "pass"}},
+        {"kind": "cycle", "at_s": 30, "stream": "pc", "revision": "r1", "seq": 2, "controls": ["pass", "pass"], "checks": {"video_quic": "pass", "video_tcp": "pass"}},
+        {"kind": "cycle", "at_s": 60, "stream": "pc", "revision": "r1", "seq": 3, "controls": ["pass", "pass"], "checks": {"video_quic": "fail", "video_tcp": "pass"}},
+        {"kind": "cycle", "at_s": 90, "stream": "pc", "revision": "r1", "seq": 4, "controls": ["pass", "pass"], "checks": {"video_quic": "pass", "video_tcp": "pass"}},
+        {"kind": "cycle", "at_s": 120, "stream": "pc", "revision": "r1", "seq": 5, "controls": ["pass", "pass"], "checks": {"video_quic": "fail", "video_tcp": "pass"}}
+      ],
+      "expect": {
+        "accepted_cycles": 5,
+        "ignored_cycles": 0,
+        "series": {"pc.video_tcp": {"status": "healthy", "active": false}, "pc.video_quic": {"status": "degraded", "active": true}},
+        "transitions": [{"at_s": 120, "series": "pc.video_quic", "event": "opened"}]
+      }
+    },
+    {
+      "id": "three_successes",
+      "purpose": "Один инцидент и подтверждённое восстановление",
+      "events": [
+        {"kind": "cycle", "at_s": 0, "stream": "pc", "revision": "r1", "seq": 1, "controls": ["pass", "pass"], "checks": {"video_quic": "fail", "video_tcp": "pass"}},
+        {"kind": "cycle", "at_s": 30, "stream": "pc", "revision": "r1", "seq": 2, "controls": ["pass", "pass"], "checks": {"video_quic": "pass", "video_tcp": "pass"}},
+        {"kind": "cycle", "at_s": 60, "stream": "pc", "revision": "r1", "seq": 3, "controls": ["pass", "pass"], "checks": {"video_quic": "fail", "video_tcp": "pass"}},
+        {"kind": "cycle", "at_s": 90, "stream": "pc", "revision": "r1", "seq": 4, "controls": ["pass", "pass"], "checks": {"video_quic": "pass", "video_tcp": "pass"}},
+        {"kind": "cycle", "at_s": 120, "stream": "pc", "revision": "r1", "seq": 5, "controls": ["pass", "pass"], "checks": {"video_quic": "fail", "video_tcp": "pass"}},
+        {"kind": "cycle", "at_s": 150, "stream": "pc", "revision": "r1", "seq": 6, "controls": ["pass", "pass"], "checks": {"video_quic": "pass", "video_tcp": "pass"}},
+        {"kind": "cycle", "at_s": 180, "stream": "pc", "revision": "r1", "seq": 7, "controls": ["pass", "pass"], "checks": {"video_quic": "pass", "video_tcp": "pass"}},
+        {"kind": "cycle", "at_s": 210, "stream": "pc", "revision": "r1", "seq": 8, "controls": ["pass", "pass"], "checks": {"video_quic": "pass", "video_tcp": "pass"}}
+      ],
+      "expect": {
+        "accepted_cycles": 8,
+        "ignored_cycles": 0,
+        "series": {"pc.video_tcp": {"status": "healthy", "active": false}, "pc.video_quic": {"status": "healthy", "active": false}},
+        "transitions": [{"at_s": 120, "series": "pc.video_quic", "event": "opened"}, {"at_s": 210, "series": "pc.video_quic", "event": "recovered"}]
+      }
+    },
+    {
+      "id": "network_only",
+      "purpose": "Сбой контрольных целей на одном пути, телефон не проверялся",
+      "events": [
+        {"kind": "cycle", "at_s": 0, "stream": "pc", "revision": "r1", "seq": 1, "controls": ["fail", "fail"], "checks": {"video_tcp": "fail"}},
+        {"kind": "cycle", "at_s": 30, "stream": "pc", "revision": "r1", "seq": 2, "controls": ["fail", "fail"], "checks": {"video_tcp": "fail"}},
+        {"kind": "cycle", "at_s": 60, "stream": "pc", "revision": "r1", "seq": 3, "controls": ["fail", "fail"], "checks": {"video_tcp": "fail"}}
+      ],
+      "expect": {
+        "accepted_cycles": 3,
+        "ignored_cycles": 0,
+        "series": {"pc.network": {"status": "network_outage", "active": true}, "pc.video_tcp": {"status": "unknown", "active": false, "reason": "baseline_down"}, "phone.network": {"status": "unknown", "active": false}},
+        "transitions": [{"at_s": 60, "series": "pc.network", "event": "opened"}]
+      }
+    },
+    {
+      "id": "controls_conflict",
+      "purpose": "Успешная страница противоречит сбою обеих контрольных целей",
+      "events": [
+        {"kind": "cycle", "at_s": 0, "stream": "pc", "revision": "r1", "seq": 1, "controls": ["fail", "fail"], "checks": {"video_tcp": "fail", "web_tcp": "pass"}},
+        {"kind": "cycle", "at_s": 30, "stream": "pc", "revision": "r1", "seq": 2, "controls": ["fail", "fail"], "checks": {"video_tcp": "fail", "web_tcp": "pass"}},
+        {"kind": "cycle", "at_s": 60, "stream": "pc", "revision": "r1", "seq": 3, "controls": ["fail", "fail"], "checks": {"video_tcp": "fail", "web_tcp": "pass"}}
+      ],
+      "expect": {
+        "accepted_cycles": 3,
+        "ignored_cycles": 0,
+        "series": {"pc.network": {"status": "unknown", "active": false, "reason": "baseline_conflict"}, "pc.video_tcp": {"status": "unknown", "active": false, "reason": "baseline_conflict"}},
+        "transitions": []
+      }
+    },
+    {
+      "id": "missing_baseline",
+      "purpose": "Один контроль не отвечает, данных второго нет",
+      "events": [
+        {"kind": "cycle", "at_s": 0, "stream": "pc", "revision": "r1", "seq": 1, "controls": ["fail", "unknown"], "checks": {"video_tcp": "fail"}},
+        {"kind": "cycle", "at_s": 30, "stream": "pc", "revision": "r1", "seq": 2, "controls": ["fail", "unknown"], "checks": {"video_tcp": "fail"}},
+        {"kind": "cycle", "at_s": 60, "stream": "pc", "revision": "r1", "seq": 3, "controls": ["fail", "unknown"], "checks": {"video_tcp": "fail"}}
+      ],
+      "expect": {
+        "accepted_cycles": 3,
+        "ignored_cycles": 0,
+        "series": {"pc.network": {"status": "unknown", "active": false}, "pc.video_tcp": {"status": "unknown", "active": false, "reason": "baseline_missing"}},
+        "transitions": []
+      }
+    },
+    {
+      "id": "single_control_pass",
+      "purpose": "Сбой одной контрольной цели при успехе другой не скрывает проблему видео",
+      "events": [
+        {"kind": "cycle", "at_s": 0, "stream": "pc", "revision": "r1", "seq": 1, "controls": ["fail", "pass"], "checks": {"video_tcp": "fail"}},
+        {"kind": "cycle", "at_s": 30, "stream": "pc", "revision": "r1", "seq": 2, "controls": ["fail", "pass"], "checks": {"video_tcp": "fail"}},
+        {"kind": "cycle", "at_s": 60, "stream": "pc", "revision": "r1", "seq": 3, "controls": ["fail", "pass"], "checks": {"video_tcp": "fail"}}
+      ],
+      "expect": {
+        "accepted_cycles": 3,
+        "ignored_cycles": 0,
+        "series": {"pc.network": {"status": "healthy", "active": false}, "pc.video_tcp": {"status": "degraded", "active": true}},
+        "transitions": [{"at_s": 60, "series": "pc.video_tcp", "event": "opened"}]
+      }
+    },
+    {
+      "id": "deduplication",
+      "purpose": "Повторы и поздние циклы не учитываются",
+      "events": [
+        {"kind": "cycle", "at_s": 0, "stream": "pc", "revision": "r1", "seq": 1, "controls": ["pass", "pass"], "checks": {"video_tcp": "fail"}},
+        {"kind": "cycle", "at_s": 5, "stream": "pc", "revision": "r1", "seq": 1, "controls": ["pass", "pass"], "checks": {"video_tcp": "fail"}},
+        {"kind": "cycle", "at_s": 10, "stream": "pc", "revision": "r1", "seq": 1, "controls": ["pass", "pass"], "checks": {"video_tcp": "fail"}},
+        {"kind": "cycle", "at_s": 30, "stream": "pc", "revision": "r1", "seq": 2, "controls": ["pass", "pass"], "checks": {"video_tcp": "pass"}},
+        {"kind": "cycle", "at_s": 35, "stream": "pc", "revision": "r1", "seq": 1, "controls": ["pass", "pass"], "checks": {"video_tcp": "fail"}}
+      ],
+      "expect": {
+        "accepted_cycles": 2,
+        "ignored_cycles": 3,
+        "series": {"pc.video_tcp": {"status": "healthy", "active": false}},
+        "transitions": []
+      }
+    },
+    {
+      "id": "isolated_streams",
+      "purpose": "Роутер, телефон и IPv6 не подтверждают сбой или успех IPv4 на ПК",
+      "events": [
+        {"kind": "cycle", "at_s": 0, "stream": "pc", "revision": "r1", "seq": 1, "controls": ["pass", "pass"], "checks": {"video_tcp": "fail"}},
+        {"kind": "cycle", "at_s": 0, "stream": "router", "revision": "r1", "seq": 1, "controls": ["pass", "pass"], "checks": {"video_tcp": "pass"}},
+        {"kind": "cycle", "at_s": 0, "stream": "phone", "revision": "r1", "seq": 1, "controls": ["pass", "pass"], "checks": {"video_tcp": "fail"}},
+        {"kind": "cycle", "at_s": 0, "stream": "pc6", "revision": "r1", "seq": 1, "controls": ["pass", "pass"], "checks": {"video_tcp": "fail"}},
+        {"kind": "cycle", "at_s": 30, "stream": "router", "revision": "r1", "seq": 2, "controls": ["pass", "pass"], "checks": {"video_tcp": "pass"}},
+        {"kind": "cycle", "at_s": 60, "stream": "router", "revision": "r1", "seq": 3, "controls": ["pass", "pass"], "checks": {"video_tcp": "pass"}}
+      ],
+      "expect": {
+        "accepted_cycles": 6,
+        "ignored_cycles": 0,
+        "series": {"router.video_tcp": {"status": "healthy", "active": false}, "pc.video_tcp": {"status": "suspect", "active": false}, "pc6.video_tcp": {"status": "suspect", "active": false}, "phone.video_tcp": {"status": "suspect", "active": false}},
+        "transitions": []
+      }
+    },
+    {
+      "id": "unsupported_quic",
+      "purpose": "Успех TCP при отсутствии поддержки QUIC",
+      "events": [
+        {"kind": "cycle", "at_s": 0, "stream": "pc", "revision": "r1", "seq": 1, "controls": ["pass", "pass"], "checks": {"video_quic": "unsupported", "video_tcp": "pass"}, "reasons": {"video_quic": "unsupported_transport"}},
+        {"kind": "cycle", "at_s": 30, "stream": "pc", "revision": "r1", "seq": 2, "controls": ["pass", "pass"], "checks": {"video_quic": "unsupported", "video_tcp": "pass"}, "reasons": {"video_quic": "unsupported_transport"}},
+        {"kind": "cycle", "at_s": 60, "stream": "pc", "revision": "r1", "seq": 3, "controls": ["pass", "pass"], "checks": {"video_quic": "unsupported", "video_tcp": "pass"}, "reasons": {"video_quic": "unsupported_transport"}}
+      ],
+      "expect": {
+        "accepted_cycles": 3,
+        "ignored_cycles": 0,
+        "series": {"pc.video_tcp": {"status": "healthy", "active": false}, "pc.video_quic": {"status": "unsupported", "active": false, "reason": "unsupported_transport"}},
+        "transitions": []
+      }
+    },
+    {
+      "id": "expired_media",
+      "purpose": "Заведомо просроченная контрольная медиассылка",
+      "events": [
+        {"kind": "cycle", "at_s": 0, "stream": "pc", "revision": "r1", "seq": 1, "controls": ["pass", "pass"], "checks": {"video_tcp": "unknown"}, "reasons": {"video_tcp": "expired_media"}},
+        {"kind": "cycle", "at_s": 30, "stream": "pc", "revision": "r1", "seq": 2, "controls": ["pass", "pass"], "checks": {"video_tcp": "unknown"}, "reasons": {"video_tcp": "expired_media"}},
+        {"kind": "cycle", "at_s": 60, "stream": "pc", "revision": "r1", "seq": 3, "controls": ["pass", "pass"], "checks": {"video_tcp": "unknown"}, "reasons": {"video_tcp": "expired_media"}}
+      ],
+      "expect": {
+        "accepted_cycles": 3,
+        "ignored_cycles": 0,
+        "series": {"pc.video_tcp": {"status": "unknown", "active": false, "reason": "expired_media"}},
+        "transitions": []
+      }
+    },
+    {
+      "id": "window_eviction",
+      "purpose": "Два старых сбоя вышли из окна пяти циклов",
+      "events": [
+        {"kind": "cycle", "at_s": 0, "stream": "pc", "revision": "r1", "seq": 1, "controls": ["pass", "pass"], "checks": {"video_tcp": "fail"}},
+        {"kind": "cycle", "at_s": 30, "stream": "pc", "revision": "r1", "seq": 2, "controls": ["pass", "pass"], "checks": {"video_tcp": "fail"}},
+        {"kind": "cycle", "at_s": 60, "stream": "pc", "revision": "r1", "seq": 3, "controls": ["pass", "pass"], "checks": {"video_tcp": "pass"}},
+        {"kind": "cycle", "at_s": 90, "stream": "pc", "revision": "r1", "seq": 4, "controls": ["pass", "pass"], "checks": {"video_tcp": "pass"}},
+        {"kind": "cycle", "at_s": 120, "stream": "pc", "revision": "r1", "seq": 5, "controls": ["pass", "pass"], "checks": {"video_tcp": "pass"}},
+        {"kind": "cycle", "at_s": 150, "stream": "pc", "revision": "r1", "seq": 6, "controls": ["pass", "pass"], "checks": {"video_tcp": "pass"}},
+        {"kind": "cycle", "at_s": 180, "stream": "pc", "revision": "r1", "seq": 7, "controls": ["pass", "pass"], "checks": {"video_tcp": "fail"}}
+      ],
+      "expect": {
+        "accepted_cycles": 7,
+        "ignored_cycles": 0,
+        "series": {"pc.video_tcp": {"status": "suspect", "active": false}},
+        "transitions": []
+      }
+    },
+    {
+      "id": "recovery_interrupted",
+      "purpose": "Потеря измерения прерывает восстановление",
+      "events": [
+        {"kind": "cycle", "at_s": 0, "stream": "pc", "revision": "r1", "seq": 1, "controls": ["pass", "pass"], "checks": {"video_tcp": "fail"}},
+        {"kind": "cycle", "at_s": 30, "stream": "pc", "revision": "r1", "seq": 2, "controls": ["pass", "pass"], "checks": {"video_tcp": "fail"}},
+        {"kind": "cycle", "at_s": 60, "stream": "pc", "revision": "r1", "seq": 3, "controls": ["pass", "pass"], "checks": {"video_tcp": "fail"}},
+        {"kind": "cycle", "at_s": 90, "stream": "pc", "revision": "r1", "seq": 4, "controls": ["pass", "pass"], "checks": {"video_tcp": "fail"}},
+        {"kind": "cycle", "at_s": 120, "stream": "pc", "revision": "r1", "seq": 5, "controls": ["pass", "pass"], "checks": {"video_tcp": "pass"}},
+        {"kind": "cycle", "at_s": 150, "stream": "pc", "revision": "r1", "seq": 6, "controls": ["pass", "pass"], "checks": {"video_tcp": "pass"}},
+        {"kind": "cycle", "at_s": 180, "stream": "pc", "revision": "r1", "seq": 7, "controls": ["pass", "pass"], "checks": {"video_tcp": "unknown"}},
+        {"kind": "cycle", "at_s": 210, "stream": "pc", "revision": "r1", "seq": 8, "controls": ["pass", "pass"], "checks": {"video_tcp": "pass"}},
+        {"kind": "cycle", "at_s": 240, "stream": "pc", "revision": "r1", "seq": 9, "controls": ["pass", "pass"], "checks": {"video_tcp": "pass"}}
+      ],
+      "expect": {
+        "accepted_cycles": 9,
+        "ignored_cycles": 0,
+        "series": {"pc.video_tcp": {"status": "degraded", "active": true}},
+        "transitions": [{"at_s": 60, "series": "pc.video_tcp", "event": "opened"}]
+      }
+    },
+    {
+      "id": "stale_active",
+      "purpose": "Старые показания не закрывают активный инцидент, повтор не продлевает свежесть",
+      "events": [
+        {"kind": "cycle", "at_s": 0, "stream": "pc", "revision": "r1", "seq": 1, "controls": ["pass", "pass"], "checks": {"video_tcp": "fail"}},
+        {"kind": "cycle", "at_s": 30, "stream": "pc", "revision": "r1", "seq": 2, "controls": ["pass", "pass"], "checks": {"video_tcp": "fail"}},
+        {"kind": "cycle", "at_s": 60, "stream": "pc", "revision": "r1", "seq": 3, "controls": ["pass", "pass"], "checks": {"video_tcp": "fail"}},
+        {"kind": "cycle", "at_s": 135, "stream": "pc", "revision": "r1", "seq": 3, "controls": ["pass", "pass"], "checks": {"video_tcp": "fail"}},
+        {"kind": "tick", "at_s": 150}
+      ],
+      "expect": {
+        "accepted_cycles": 3,
+        "ignored_cycles": 1,
+        "series": {"pc.video_tcp": {"status": "stale", "active": true}},
+        "transitions": [{"at_s": 60, "series": "pc.video_tcp", "event": "opened"}]
+      }
+    },
+    {
+      "id": "revision_change",
+      "purpose": "Новая ревизия завершает старый инцидент как устаревший и отсекает поздний результат",
+      "events": [
+        {"kind": "cycle", "at_s": 0, "stream": "pc", "revision": "r1", "seq": 1, "controls": ["pass", "pass"], "checks": {"video_tcp": "fail"}},
+        {"kind": "cycle", "at_s": 30, "stream": "pc", "revision": "r1", "seq": 2, "controls": ["pass", "pass"], "checks": {"video_tcp": "fail"}},
+        {"kind": "cycle", "at_s": 60, "stream": "pc", "revision": "r1", "seq": 3, "controls": ["pass", "pass"], "checks": {"video_tcp": "fail"}},
+        {"kind": "revision", "stream": "pc", "at_s": 90, "revision": "r2"},
+        {"kind": "cycle", "at_s": 95, "stream": "pc", "revision": "r1", "seq": 4, "controls": ["pass", "pass"], "checks": {"video_tcp": "fail"}},
+        {"kind": "cycle", "at_s": 100, "stream": "pc", "revision": "r2", "seq": 1, "controls": ["pass", "pass"], "checks": {"video_tcp": "fail"}}
+      ],
+      "expect": {
+        "accepted_cycles": 4,
+        "ignored_cycles": 1,
+        "series": {"pc.video_tcp": {"status": "suspect", "active": false}},
+        "transitions": [{"at_s": 60, "series": "pc.video_tcp", "event": "opened"}, {"at_s": 90, "series": "pc.video_tcp", "event": "superseded"}]
+      }
+    },
+    {
+      "id": "baseline_interrupt",
+      "purpose": "После сбоя сети по сервису остаётся прежний открытый инцидент",
+      "events": [
+        {"kind": "cycle", "at_s": 0, "stream": "pc", "revision": "r1", "seq": 1, "controls": ["pass", "pass"], "checks": {"video_tcp": "fail"}},
+        {"kind": "cycle", "at_s": 30, "stream": "pc", "revision": "r1", "seq": 2, "controls": ["pass", "pass"], "checks": {"video_tcp": "fail"}},
+        {"kind": "cycle", "at_s": 60, "stream": "pc", "revision": "r1", "seq": 3, "controls": ["pass", "pass"], "checks": {"video_tcp": "fail"}},
+        {"kind": "cycle", "at_s": 90, "stream": "pc", "revision": "r1", "seq": 4, "controls": ["fail", "fail"], "checks": {"video_tcp": "fail"}},
+        {"kind": "cycle", "at_s": 120, "stream": "pc", "revision": "r1", "seq": 5, "controls": ["fail", "fail"], "checks": {"video_tcp": "fail"}},
+        {"kind": "cycle", "at_s": 150, "stream": "pc", "revision": "r1", "seq": 6, "controls": ["fail", "fail"], "checks": {"video_tcp": "fail"}}
+      ],
+      "expect": {
+        "accepted_cycles": 6,
+        "ignored_cycles": 0,
+        "series": {"pc.network": {"status": "network_outage", "active": true}, "pc.video_tcp": {"status": "unknown", "active": true, "reason": "baseline_down"}},
+        "transitions": [{"at_s": 60, "series": "pc.video_tcp", "event": "opened"}, {"at_s": 150, "series": "pc.network", "event": "opened"}]
+      }
+    },
+    {
+      "id": "lost_sequence",
+      "purpose": "Пропуск номера разрывает серию успехов, не создавая измерений",
+      "events": [
+        {"kind": "cycle", "at_s": 0, "stream": "pc", "revision": "r1", "seq": 1, "controls": ["pass", "pass"], "checks": {"video_tcp": "fail"}},
+        {"kind": "cycle", "at_s": 30, "stream": "pc", "revision": "r1", "seq": 2, "controls": ["pass", "pass"], "checks": {"video_tcp": "fail"}},
+        {"kind": "cycle", "at_s": 60, "stream": "pc", "revision": "r1", "seq": 3, "controls": ["pass", "pass"], "checks": {"video_tcp": "fail"}},
+        {"kind": "cycle", "at_s": 90, "stream": "pc", "revision": "r1", "seq": 4, "controls": ["pass", "pass"], "checks": {"video_tcp": "pass"}},
+        {"kind": "cycle", "at_s": 120, "stream": "pc", "revision": "r1", "seq": 5, "controls": ["pass", "pass"], "checks": {"video_tcp": "pass"}},
+        {"kind": "cycle", "at_s": 165, "stream": "pc", "revision": "r1", "seq": 7, "controls": ["pass", "pass"], "checks": {"video_tcp": "pass"}}
+      ],
+      "expect": {
+        "accepted_cycles": 6,
+        "ignored_cycles": 0,
+        "series": {"pc.video_tcp": {"status": "degraded", "active": true}},
+        "transitions": [{"at_s": 60, "series": "pc.video_tcp", "event": "opened"}]
+      }
+    },
+    {
+      "id": "unknown_occupies_window",
+      "purpose": "Отсутствие результата занимает позицию в окне, не добавляя ошибок",
+      "events": [
+        {"kind": "cycle", "at_s": 0, "stream": "pc", "revision": "r1", "seq": 1, "controls": ["pass", "pass"], "checks": {"video_tcp": "fail"}},
+        {"kind": "cycle", "at_s": 30, "stream": "pc", "revision": "r1", "seq": 2, "controls": ["pass", "pass"], "checks": {"video_tcp": "fail"}},
+        {"kind": "cycle", "at_s": 60, "stream": "pc", "revision": "r1", "seq": 3, "controls": ["pass", "pass"], "checks": {"video_tcp": "unknown"}},
+        {"kind": "cycle", "at_s": 90, "stream": "pc", "revision": "r1", "seq": 4, "controls": ["pass", "pass"], "checks": {"video_tcp": "unknown"}},
+        {"kind": "cycle", "at_s": 120, "stream": "pc", "revision": "r1", "seq": 5, "controls": ["pass", "pass"], "checks": {"video_tcp": "unknown"}},
+        {"kind": "cycle", "at_s": 150, "stream": "pc", "revision": "r1", "seq": 6, "controls": ["pass", "pass"], "checks": {"video_tcp": "fail"}}
+      ],
+      "expect": {
+        "accepted_cycles": 6,
+        "ignored_cycles": 0,
+        "series": {"pc.video_tcp": {"status": "suspect", "active": false}},
+        "transitions": []
+      }
+    },
+    {
+      "id": "stale_new_sample",
+      "purpose": "После потери свежести ошибки из прежнего окна не участвуют",
+      "events": [
+        {"kind": "cycle", "at_s": 0, "stream": "pc", "revision": "r1", "seq": 1, "controls": ["pass", "pass"], "checks": {"video_tcp": "fail"}},
+        {"kind": "cycle", "at_s": 30, "stream": "pc", "revision": "r1", "seq": 2, "controls": ["pass", "pass"], "checks": {"video_tcp": "fail"}},
+        {"kind": "tick", "at_s": 120},
+        {"kind": "cycle", "at_s": 130, "stream": "pc", "revision": "r1", "seq": 3, "controls": ["pass", "pass"], "checks": {"video_tcp": "fail"}}
+      ],
+      "expect": {
+        "accepted_cycles": 3,
+        "ignored_cycles": 0,
+        "series": {"pc.video_tcp": {"status": "suspect", "active": false}},
+        "transitions": []
+      }
+    }
+  ]
+}

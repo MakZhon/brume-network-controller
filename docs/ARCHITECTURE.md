@@ -54,6 +54,8 @@ The controller must not modify existing queue 200 until an explicit, reviewed mi
 
 ### HealthMonitor / Probe
 
+The [M2 design](BNC_M2.md) separates the M1 read journal from measurement history. One collector owns the measurement state. API handlers read snapshots. No GET feeds the incident classifier. M2A models this without a scheduler. M2B and M2C remain local and synthetic. The following table describes the longer-term design.
+
 Three independent levels:
 
 | Level | Measurements | Limits |
@@ -76,20 +78,13 @@ Separate **eligibility** from **ranking**:
 - Distinguish TCP YouTube site/API, TCP Googlevideo, UDP QUIC and (later) Telegram; each can fail independently.
 - Do not use global raw packet volume as the strategy's success percentage. Strategy attribution requires either per-profile test episodes or trustworthy per-rule telemetry.
 
-## 3. Incident state machine
+## 3. Health and recovery have separate state machines
 
-```text
-HEALTHY -> SUSPECT -> DEGRADED -> DIAGNOSING -> CANDIDATE_READY
-   ^         |          |                         |
-   |         v          v                         v
-   +------ HEALTHY    NETWORK_OUTAGE          VALIDATING
-   ^                                               |
-   +--------- PROMOTED <---------------------------+
-   ^                                               |
-   +---------------- ROLLBACK / COOLDOWN <----------+
-```
+**M2 observes.** Each source, client path and address family has an independent baseline. Each target and transport has its own window within that stream and active revision. Missing or unsupported observations, superseded data and stale snapshots are distinct from measured failures. A fresh TCP pass does not imply a QUIC pass.
 
-Suggested initial policy (calibrate): `3 failures / 5 checks` → suspect/degraded; `3 consecutive passes` plus download validation → recovered; 30-minute cooldown after rollback; no automated changes on a complete WAN outage or unclassified failure. Manual overrides are respected. Max one active candidate/test and one pending firewall transaction.
+An eligible failure raises suspicion. Three failures within the latest five accepted cycles open a service incident, or a scoped network incident for a failed baseline. Three consecutive eligible passes close it. These are simulation defaults. See the [examples](M2_CASES.json) for exact expected transitions.
+
+**M3–M4 may act later.** A separate coordinator can move from diagnosing to candidate selection and validation, then promotion or rollback. Manual overrides take priority. Consider a 30-minute cooldown after rollback. Allow at most one active candidate test and one pending firewall transaction. Never act on an unclassified failure, common outage, stale configuration or incomplete evidence. No write operation is part of M2.
 
 ## 4. Transactional application / safe remote operation
 
