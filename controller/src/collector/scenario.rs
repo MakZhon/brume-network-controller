@@ -1,6 +1,6 @@
 use crate::health::{
-    Cycle, Event, Failure, Family, Measurement, Outcome, Path, Revision, StreamKey, Target,
-    Transport, UnknownReason,
+    Catalog, CheckId, Cycle, Event, Failure, Family, Measurement, Outcome, Path, Protocol,
+    Revision, ServiceId, StreamKey, UnknownReason,
 };
 use serde::{Deserialize, Serialize};
 
@@ -15,6 +15,7 @@ pub enum Scenario {
     NetworkOnly,
     RevisionChange,
     Retention,
+    MultiService,
 }
 
 impl TryFrom<&str> for Scenario {
@@ -42,9 +43,19 @@ pub(super) fn catalog() -> [StreamKey; 4] {
 }
 
 impl Scenario {
+    pub fn check_catalog(self) -> Catalog {
+        match self {
+            Self::MultiService => Catalog::MultiService,
+            _ => Catalog::Youtube,
+        }
+    }
+
     /// Generate at most one round ahead. Even the 48 h fixture is not a stored event list.
     pub(super) fn timeline(self) -> impl Iterator<Item = (u64, Event)> {
+        use CheckId::*;
+        use ServiceId::{Discord, Youtube};
         let rounds = match self {
+            Self::MultiService => 9,
             Self::Demo => 8,
             Self::QuicOnly | Self::RevisionChange => 5,
             Self::NetworkOnly => 3,
@@ -79,6 +90,20 @@ impl Scenario {
                 let mut tcp = Outcome::Pass;
                 let mut quic = Outcome::Pass;
                 match self {
+                    Self::MultiService => {
+                        for check in [WebTcp, ApiTcp, GatewayWs, VoiceSignaling] {
+                            cycle
+                                .checks
+                                .insert((Discord, check), Measurement::new(Outcome::Pass));
+                        }
+                        let voice = if i < 3 { fail } else { Outcome::Pass };
+                        cycle
+                            .checks
+                            .insert((Discord, VoiceMedia), Measurement::new(voice));
+                        if (3..6).contains(&i) {
+                            quic = fail;
+                        }
+                    }
                     Self::NetworkOnly => {
                         cycle.controls = [Measurement::new(Outcome::Fail(Failure::Timeout)); 2];
                         tcp = fail;
@@ -100,18 +125,20 @@ impl Scenario {
                     _ => {}
                 }
                 if self != Self::NetworkOnly {
-                    for target in [Target::Web, Target::Api] {
+                    for check in [WebTcp, ApiTcp] {
                         cycle
                             .checks
-                            .insert((target, Transport::Tcp), Measurement::new(Outcome::Pass));
+                            .insert((Youtube, check), Measurement::new(Outcome::Pass));
                     }
                 }
                 cycle
                     .checks
-                    .insert((Target::Video, Transport::Tcp), Measurement::new(tcp));
-                cycle
-                    .checks
-                    .insert((Target::Video, Transport::Quic), Measurement::new(quic));
+                    .insert((Youtube, VideoTcp), Measurement::new(tcp));
+                let mut video = Measurement::new(quic);
+                if self == Self::MultiService {
+                    video.observed_protocol = Some(Protocol::Http3);
+                }
+                cycle.checks.insert((Youtube, VideoQuic), video);
                 events.push((at, Event::Cycle(cycle)));
             }
             events

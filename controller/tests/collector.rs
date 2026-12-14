@@ -6,19 +6,23 @@ use axum::{
 use brume_controller::{
     api,
     collector::{Collector, Scenario, Snapshots},
-    health::{Change, Series, Status, Target, Transport},
+    health::{Change, CheckId, Series, ServiceId, Status},
 };
 use serde_json::Value;
-use std::{sync::Arc, time::Duration};
+use std::{collections::BTreeSet, sync::Arc, time::Duration};
 use tokio::{sync::oneshot, time};
 use tower::ServiceExt;
 
+#[path = "collector/multi_service.rs"]
+mod multi_service;
+
 const HEALTH: &str = "/api/v1/health";
+const CHECKS: &str = "/api/v1/checks";
 const INCIDENTS: &str = "/api/v1/incidents";
 const HOUR: &str = "/api/v1/metrics?window=1h";
 const DAY: &str = "/api/v1/metrics?window=24h";
-const TCP: Series = Series::Service(Target::Video, Transport::Tcp);
-const QUIC: Series = Series::Service(Target::Video, Transport::Quic);
+const TCP: Series = Series::Service(ServiceId::Youtube, CheckId::VideoTcp);
+const QUIC: Series = Series::Service(ServiceId::Youtube, CheckId::VideoQuic);
 
 async fn request(app: &Router, path: &str, method: &str, status: StatusCode) -> Value {
     let req = Request::builder()
@@ -28,6 +32,9 @@ async fn request(app: &Router, path: &str, method: &str, status: StatusCode) -> 
         .unwrap();
     let response = app.clone().oneshot(req).await.unwrap();
     assert_eq!(response.status(), status, "{method} {path}");
+    if status == StatusCode::OK && path != "/healthz" {
+        assert_eq!(response.headers()["cache-control"], "no-store");
+    }
     let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
     let json: Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(json["source"], "mock");
@@ -44,6 +51,105 @@ async fn advance(rx: &mut Snapshots, seconds: u64) {
     rx.changed().await.unwrap();
 }
 
+const LEGACY: [&str; 7] = [
+    "network",
+    "web_tcp",
+    "web_quic",
+    "api_tcp",
+    "api_quic",
+    "video_tcp",
+    "video_quic",
+];
+
+fn keys(value: &Value) -> BTreeSet<&str> {
+    value
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect()
+}
+
+#[tokio::test(start_paused = true)]
+async fn original_scenarios_keep_the_m2b_wire_contract() {
+    assert_eq!(Scenario::default(), Scenario::Demo);
+    for (name, cycles, incident) in [
+        ("demo", 10, "video_quic"),
+        ("quic_only", 5, "video_quic"),
+        ("network_only", 3, "network"),
+        ("revision_change", 5, "video_tcp"),
+        ("retention", 20, "video_tcp"),
+    ] {
+        let collector = Collector::new(Scenario::try_from(name).unwrap()).unwrap();
+        let mut rx = collector.subscribe();
+        let app = api::with_snapshots(rx.clone());
+        let (stop, shutdown) = oneshot::channel();
+        let job = tokio::spawn(collector.run(shutdown));
+        advance(&mut rx, 120).await;
+        let health = get(&app, HEALTH).await;
+        assert_eq!(health["data"]["accepted_cycles"], cycles);
+        assert_eq!(health["scenario"], name);
+        let run = health["run_id"].as_str().unwrap();
+        assert_eq!(run.len(), 16);
+        let raw = &health["data"]["streams"][0]["series"]["video_tcp"]["latest"]["raw"]["service"];
+        assert_eq!(
+            keys(raw),
+            BTreeSet::from([
+                "outcome",
+                "reason",
+                "http_code",
+                "ttfb_ms",
+                "duration_ms",
+                "media_bytes"
+            ])
+        );
+        for path in [HEALTH, HOUR, DAY, INCIDENTS] {
+            let frame = get(&app, path).await;
+            assert_eq!(
+                keys(&frame),
+                BTreeSet::from([
+                    "api_version",
+                    "source",
+                    "run_id",
+                    "snapshot_id",
+                    "scenario",
+                    "at_s",
+                    "finished",
+                    "data"
+                ])
+            );
+            assert_eq!(frame["api_version"], "v1");
+            assert_eq!(frame["run_id"], run);
+            assert_eq!(frame["snapshot_id"], 2);
+            assert_eq!(frame["at_s"], 120);
+            let data = &frame["data"];
+            if path == INCIDENTS {
+                let mut ids = data["active"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|t| &t["id"])
+                    .chain(
+                        data["completed"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .map(|c| &c["opened"]["id"]),
+                    );
+                assert!(ids.any(|id| id["series"] == incident));
+            } else {
+                let streams = data["streams"].as_array().unwrap();
+                assert_eq!(streams.len(), 4);
+                for stream in streams {
+                    assert_eq!(keys(&stream["series"]), BTreeSet::from(LEGACY));
+                }
+            }
+        }
+        stop.send(()).unwrap();
+        job.await.unwrap().unwrap();
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn clients_can_distinguish_restarted_api_with_same_scenario_and_counter() {
     let mut frames = Vec::new();
@@ -57,7 +163,7 @@ async fn clients_can_distinguish_restarted_api_with_same_scenario_and_counter() 
         let (stop, shutdown) = oneshot::channel();
         let job = tokio::spawn(collector.run(shutdown));
         advance(&mut rx, delay).await;
-        for path in [HEALTH, INCIDENTS, HOUR, DAY] {
+        for path in [HEALTH, INCIDENTS, HOUR, DAY, CHECKS] {
             let frame = get(&app, path).await;
             assert_eq!(frame["run_id"], run_id);
             assert_eq!(frame["snapshot_id"], 2);
@@ -229,7 +335,7 @@ async fn monitoring_endpoints_are_read_only_and_strict_about_queries() {
         assert_eq!(series[row]["current"]["valid"], 0);
         assert!(series[row]["current"]["success_percent"].is_null());
     }
-    for path in [HEALTH, INCIDENTS, HOUR, DAY] {
+    for path in [HEALTH, INCIDENTS, HOUR, DAY, CHECKS] {
         let json = request(&app, path, "POST", StatusCode::METHOD_NOT_ALLOWED).await;
         assert_eq!(json["error"]["code"], "read_only");
     }
@@ -238,6 +344,8 @@ async fn monitoring_endpoints_are_read_only_and_strict_about_queries() {
         "/api/v1/metrics?window=2h",
         "/api/v1/metrics?window=1h&window=24h",
         "/api/v1/health?scenario=demo",
+        "/api/v1/checks?service_id=discord",
+        "/api/v1/checks?scenario=multi_service",
         "/api/v1/incidents?reset=true",
     ] {
         let json = request(&app, path, "GET", StatusCode::BAD_REQUEST).await;

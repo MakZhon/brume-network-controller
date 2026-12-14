@@ -22,7 +22,7 @@ enum StartupError {
     #[error("Server error: {0}")]
     Io(#[from] std::io::Error),
     #[error(
-        "Invalid BNC_SCENARIO: use demo, quic_only, network_only, revision_change or retention"
+        "Invalid BNC_SCENARIO: use demo, quic_only, network_only, revision_change, retention or multi_service"
     )]
     Scenario,
     #[error("Mock collector: {0}")]

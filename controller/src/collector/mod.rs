@@ -71,6 +71,7 @@ pub type Snapshots = watch::Receiver<Arc<Published>>;
 type Timeline = Box<dyn Iterator<Item = (u64, Event)> + Send>;
 
 struct Replay {
+    scenario: Scenario,
     events: Peekable<Timeline>,
     monitor: Monitor,
     incidents: Incidents,
@@ -79,9 +80,15 @@ struct Replay {
 }
 
 impl Replay {
-    fn new(events: Timeline) -> Result<Self, ModelError> {
-        let monitor = Monitor::new(POLICY, Revision(1), scenario::catalog())?;
+    fn new(scenario: Scenario, events: Timeline) -> Result<Self, ModelError> {
+        let monitor = Monitor::with_catalog(
+            POLICY,
+            Revision(1),
+            scenario::catalog(),
+            scenario.check_catalog(),
+        )?;
         Ok(Self {
+            scenario,
             events: events.peekable(),
             hour: Grid::new(monitor.snapshot(), 60, 60),
             day: Grid::new(monitor.snapshot(), 600, 144),
@@ -122,17 +129,12 @@ impl Replay {
         self.apply(now, Event::Tick)
     }
 
-    fn publish(
-        &mut self,
-        scenario: Scenario,
-        now: u64,
-        snapshot_id: u64,
-    ) -> Result<Arc<Published>, ModelError> {
+    fn publish(&mut self, now: u64, snapshot_id: u64) -> Result<Arc<Published>, ModelError> {
         self.advance_to(now)?;
         Ok(Arc::new(Published {
             snapshot_id,
             at_s: now,
-            scenario,
+            scenario: self.scenario,
             finished: self.events.peek().is_none(),
             health: self.monitor.snapshot().clone(),
             incidents: self.incidents.clone(),
@@ -144,18 +146,16 @@ impl Replay {
 
 pub struct Collector {
     start: Instant,
-    scenario: Scenario,
     replay: Replay,
     sender: watch::Sender<Arc<Published>>,
 }
 
 impl Collector {
     pub fn new(scenario: Scenario) -> Result<Self, ModelError> {
-        let mut replay = Replay::new(Box::new(scenario.timeline()))?;
-        let initial = replay.publish(scenario, 0, 1)?;
+        let mut replay = Replay::new(scenario, Box::new(scenario.timeline()))?;
+        let initial = replay.publish(0, 1)?;
         Ok(Self {
             start: Instant::now(),
-            scenario,
             replay,
             sender: watch::Sender::new(initial),
         })
@@ -178,7 +178,7 @@ impl Collector {
                 _ = interval.tick() => {
                     id += 1;
                     let now = self.start.elapsed().as_secs();
-                    let view = self.replay.publish(self.scenario, now, id)?;
+                    let view = self.replay.publish(now, id)?;
                     self.sender.send_replace(view);
                 }
             }

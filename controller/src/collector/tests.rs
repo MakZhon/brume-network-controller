@@ -1,11 +1,16 @@
 use super::*;
-use crate::health::{Cycle, Failure, Measurement, Outcome, Series, Status, Target, Transport};
+mod multi_service;
+use crate::health::{CheckId, Cycle, Failure, Measurement, Outcome, Series, ServiceId, Status};
 
-const TCP: Series = Series::Service(Target::Video, Transport::Tcp);
+const TCP: Series = Series::Service(ServiceId::Youtube, CheckId::VideoTcp);
 
 fn cycle(at: u64, seq: u64, outcome: Outcome) -> (u64, Event) {
     let stream = scenario::catalog()[0].clone();
-    let checks = [((Target::Video, Transport::Tcp), Measurement::new(outcome))].into();
+    let checks = [(
+        (ServiceId::Youtube, CheckId::VideoTcp),
+        Measurement::new(outcome),
+    )]
+    .into();
     (
         at,
         Event::Cycle(Cycle {
@@ -32,8 +37,8 @@ fn delayed_wakeup_replays_at_original_times_then_expires() {
             },
         )
     });
-    let mut late = Replay::new(Box::new(events.clone())).unwrap();
-    let mut regular = Replay::new(Box::new(events)).unwrap();
+    let mut late = Replay::new(Scenario::Demo, Box::new(events.clone())).unwrap();
+    let mut regular = Replay::new(Scenario::Demo, Box::new(events)).unwrap();
     for now in 1..=95 {
         regular.advance_to(now).unwrap();
     }
@@ -47,8 +52,8 @@ fn delayed_wakeup_replays_at_original_times_then_expires() {
         regular.monitor.snapshot().streams[key].series[&TCP].status,
         Status::Stale
     );
-    let expected = regular.publish(Scenario::Demo, 1000, 1).unwrap();
-    let actual = late.publish(Scenario::Demo, 1000, 1).unwrap();
+    let expected = regular.publish(1000, 1).unwrap();
+    let actual = late.publish(1000, 1).unwrap();
     assert_eq!(actual, expected);
     assert_eq!(actual.incidents.completed[0].closed.at_s, 6);
     assert_eq!(actual.health.streams[key].last.unwrap().received_at, 6);
@@ -76,7 +81,7 @@ fn half_open_intervals_skip_duplicates_and_preserve_missing_values() {
         cycle(599, 7, pass),
         cycle(600, 8, fail),
     ];
-    let mut replay = Replay::new(Box::new(events.into_iter())).unwrap();
+    let mut replay = Replay::new(Scenario::Demo, Box::new(events.into_iter())).unwrap();
     replay.advance_to(59).unwrap();
     assert!(replay.hour.streams[0].series[&TCP].completed.is_empty());
     replay.advance_to(600).unwrap();
@@ -107,7 +112,11 @@ fn half_open_intervals_skip_duplicates_and_preserve_missing_values() {
 
 #[test]
 fn retention_boundary_and_large_jump_do_not_replay_or_fill_gaps() {
-    let mut replay = Replay::new(Box::new(std::iter::once(cycle(0, 1, Outcome::Pass)))).unwrap();
+    let mut replay = Replay::new(
+        Scenario::Demo,
+        Box::new(std::iter::once(cycle(0, 1, Outcome::Pass))),
+    )
+    .unwrap();
     for (at, hour_has_vote, day_has_vote) in [
         (3600, true, true),
         (3660, false, true),
@@ -155,7 +164,7 @@ fn revision_does_not_mix_votes_or_close_another_stream() {
         new,
         cycle(95, 4, stall),
     ];
-    let mut replay = Replay::new(Box::new(events.into_iter())).unwrap();
+    let mut replay = Replay::new(Scenario::Demo, Box::new(events.into_iter())).unwrap();
     replay.advance_to(95).unwrap();
     let snapshot = replay.monitor.snapshot();
     assert_eq!((snapshot.accepted_cycles, snapshot.ignored_cycles), (5, 1));

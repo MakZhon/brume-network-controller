@@ -1,3 +1,4 @@
+use super::{CheckId, Protocol, ServiceId};
 use serde::Serialize;
 use std::collections::{BTreeMap, VecDeque};
 
@@ -26,22 +27,9 @@ pub struct StreamKey {
 pub struct Revision(pub u64);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Target {
-    Web,
-    Api,
-    Video,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Transport {
-    Tcp,
-    Quic,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Series {
     Network,
-    Service(Target, Transport),
+    Service(ServiceId, CheckId),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -60,6 +48,7 @@ pub enum UnknownReason {
     ExpiredMedia,
     BaselineDown,
     BaselineMissing,
+    ProtocolMismatch,
     BaselineConflict,
 }
 
@@ -75,6 +64,8 @@ pub enum Outcome {
 pub struct Measurement {
     #[serde(flatten)]
     pub outcome: Outcome,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub observed_protocol: Option<Protocol>,
     pub http_code: Option<u16>,
     pub ttfb_ms: Option<u32>,
     pub duration_ms: Option<u32>,
@@ -85,6 +76,7 @@ impl Measurement {
     pub fn new(outcome: Outcome) -> Self {
         Self {
             outcome,
+            observed_protocol: None,
             http_code: None,
             ttfb_ms: None,
             duration_ms: None,
@@ -101,7 +93,7 @@ pub struct Cycle {
     pub seq: u64,
     pub observed_at: u64,
     pub controls: [Measurement; 2],
-    pub checks: BTreeMap<(Target, Transport), Measurement>,
+    pub checks: BTreeMap<(ServiceId, CheckId), Measurement>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

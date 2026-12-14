@@ -80,7 +80,7 @@ Separate **eligibility** from **ranking**:
 
 ## 3. Health and recovery have separate state machines
 
-**M2 observes.** Each source, client path and address family has an independent baseline. Each target and transport has its own window within that stream and active revision. Missing or unsupported observations, superseded data and stale snapshots are distinct from measured failures. A fresh TCP pass does not imply a QUIC pass.
+**M2 observes.** Each source, client path and address family has an independent baseline. In [M2B.1](M2B_1_RUST.md), one cycle supplies both controls and a single network vote for the stream. Each declared `(service_id, check_id)` has its own window within that stream and active revision. Missing or unsupported observations, superseded data and stale snapshots are distinct from measured failures. A fresh TCP pass does not imply a QUIC pass.
 
 An eligible failure raises suspicion. Three failures within the latest five accepted cycles open a service incident, or a scoped network incident for a failed baseline. Three consecutive eligible passes close it. These are simulation defaults. See the [examples](M2_CASES.json) for exact expected transitions.
 

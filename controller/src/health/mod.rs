@@ -1,6 +1,8 @@
 //! Deterministic M2A classifier. No clock, scheduler, HTTP or retained event log.
+mod catalog;
 mod model;
 
+pub use catalog::{Catalog, Check, CheckId, Protocol, ServiceId};
 pub use model::*;
 use std::collections::{BTreeMap, btree_map::Entry};
 use thiserror::Error;
@@ -13,6 +15,14 @@ pub enum ModelError {
     UnknownStream,
     #[error("duplicate stream key in the initial catalog")]
     DuplicateStream,
+    #[error("the catalog requires exactly one shared network check")]
+    InvalidNetwork,
+    #[error("duplicate check in the catalog: {0:?}")]
+    DuplicateCheck(Series),
+    #[error("duplicate external series name: {0}")]
+    DuplicateName(&'static str),
+    #[error("check is not in the active catalog: {0:?}")]
+    UnknownCheck(Series),
     #[error("collector time cannot move backwards")]
     TimeReversed,
 }
@@ -29,6 +39,15 @@ impl Monitor {
         initial_revision: Revision,
         streams: impl IntoIterator<Item = StreamKey>,
     ) -> Result<Self, ModelError> {
+        Self::with_catalog(policy, initial_revision, streams, Catalog::Youtube)
+    }
+
+    pub fn with_catalog(
+        policy: Policy,
+        initial_revision: Revision,
+        streams: impl IntoIterator<Item = StreamKey>,
+        checks: Catalog,
+    ) -> Result<Self, ModelError> {
         if policy.open_failures == 0
             || policy.open_failures > policy.window
             || policy.recovery_passes == 0
@@ -36,13 +55,14 @@ impl Monitor {
         {
             return Err(ModelError::InvalidPolicy);
         }
+        catalog::validate(catalog::CHECKS)?;
         let mut catalog = BTreeMap::new();
         for key in streams {
             // Sharing a key would also merge sequence numbers and incident windows.
             let Entry::Vacant(slot) = catalog.entry(key) else {
                 return Err(ModelError::DuplicateStream);
             };
-            slot.insert(StreamState::new(initial_revision));
+            slot.insert(StreamState::new(initial_revision, checks));
         }
         Ok(Self {
             policy,
@@ -64,10 +84,21 @@ impl Monitor {
             return Err(ModelError::TimeReversed);
         }
         match &event {
-            Event::Cycle(Cycle { stream, .. }) | Event::Revision { stream, .. }
-                if !self.state.streams.contains_key(stream) =>
-            {
+            Event::Revision { stream, .. } if !self.state.streams.contains_key(stream) => {
                 return Err(ModelError::UnknownStream);
+            }
+            Event::Cycle(cycle) => {
+                let state = self
+                    .state
+                    .streams
+                    .get(&cycle.stream)
+                    .ok_or(ModelError::UnknownStream)?;
+                for &(service, check) in cycle.checks.keys() {
+                    let key = Series::Service(service, check);
+                    if !state.series.contains_key(&key) {
+                        return Err(ModelError::UnknownCheck(key));
+                    }
+                }
             }
             _ => {}
         }
@@ -109,11 +140,29 @@ impl Monitor {
     }
 }
 
+impl Measurement {
+    fn assessed(self, series: Series) -> Outcome {
+        // Legacy fixtures already provide normalized outcomes. Never infer a
+        // negotiated protocol from the requested check. A transfer on a
+        // different protocol can neither open nor recover this incident.
+        if let (Outcome::Pass | Outcome::Fail(_), Some(actual)) =
+            (self.outcome, self.observed_protocol)
+            && let Some(expected) = series.definition().and_then(|d| d.expected_protocol)
+            && !actual.satisfies(expected)
+        {
+            return Outcome::Unknown(UnknownReason::ProtocolMismatch);
+        }
+        self.outcome
+    }
+}
+
 impl Cycle {
     fn baseline(&self) -> Outcome {
         use Outcome::*;
-        match self.controls.map(|m| m.outcome) {
+        match self.controls.map(|m| m.assessed(Series::Network)) {
             [Pass, _] | [_, Pass] => Pass,
+            // Even a successful fallback contradicts a total outage, though
+            // it cannot satisfy the originally requested service protocol.
             [Fail(_), Fail(_)] if self.checks.values().any(|m| m.outcome == Pass) => {
                 Unknown(UnknownReason::BaselineConflict)
             }
@@ -129,12 +178,12 @@ impl Cycle {
                 raw: Raw::Controls(self.controls),
                 assessed: baseline,
             },
-            Series::Service(target, transport) => {
-                let raw = self.checks.get(&(target, transport)).copied();
+            Series::Service(service, check) => {
+                let raw = self.checks.get(&(service, check)).copied();
                 let assessed = match baseline {
-                    Outcome::Pass => {
-                        raw.map_or(Outcome::Unknown(UnknownReason::Missing), |m| m.outcome)
-                    }
+                    Outcome::Pass => raw.map_or(Outcome::Unknown(UnknownReason::Missing), |m| {
+                        m.assessed(series)
+                    }),
                     Outcome::Fail(_) => Outcome::Unknown(UnknownReason::BaselineDown),
                     other => other,
                 };
@@ -149,14 +198,11 @@ impl Cycle {
 }
 
 impl StreamState {
-    fn new(revision: Revision) -> Self {
-        let mut series = BTreeMap::new();
-        series.insert(Series::Network, SeriesState::default());
-        for target in [Target::Web, Target::Api, Target::Video] {
-            for transport in [Transport::Tcp, Transport::Quic] {
-                series.insert(Series::Service(target, transport), SeriesState::default());
-            }
-        }
+    fn new(revision: Revision, checks: Catalog) -> Self {
+        let series = checks
+            .checks()
+            .map(|check| (check.key(), SeriesState::default()))
+            .collect();
         Self {
             revision,
             last: None,

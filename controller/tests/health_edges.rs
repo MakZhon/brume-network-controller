@@ -7,7 +7,7 @@ const POLICY: Policy = Policy {
     recovery_passes: 3,
     stale_after_s: 90,
 };
-const VIDEO: Series = Series::Service(Target::Video, Transport::Tcp);
+const VIDEO: Series = Series::Service(ServiceId::Youtube, CheckId::VideoTcp);
 const STALL: Outcome = Outcome::Fail(Failure::Stall);
 const PASS: Outcome = Outcome::Pass;
 
@@ -26,7 +26,10 @@ fn cycle(seq: u64, outcome: Outcome) -> Cycle {
         seq,
         observed_at: seq,
         controls: [Measurement::new(PASS); 2],
-        checks: BTreeMap::from([((Target::Video, Transport::Tcp), Measurement::new(outcome))]),
+        checks: BTreeMap::from([(
+            (ServiceId::Youtube, CheckId::VideoTcp),
+            Measurement::new(outcome),
+        )]),
     }
 }
 
@@ -200,7 +203,9 @@ fn suppressed_raw_measurement_and_optional_metrics_survive_classification() {
         duration_ms: Some(500),
         ..Measurement::new(Outcome::Unknown(UnknownReason::ExpiredMedia))
     };
-    input.checks.insert((Target::Video, Transport::Tcp), raw);
+    input
+        .checks
+        .insert((ServiceId::Youtube, CheckId::VideoTcp), raw);
     model.apply(1, Event::Cycle(input)).unwrap();
     let sample = video(&model).latest.unwrap();
     assert_eq!(
@@ -238,9 +243,10 @@ fn simultaneous_incidents_have_distinct_ids_and_bounded_windows() {
     let mut model = monitor();
     for seq in 1..=1_000 {
         let mut input = cycle(seq, STALL);
-        input
-            .checks
-            .insert((Target::Api, Transport::Quic), Measurement::new(STALL));
+        input.checks.insert(
+            (ServiceId::Youtube, CheckId::ApiQuic),
+            Measurement::new(STALL),
+        );
         let changes = model.apply(seq, Event::Cycle(input)).unwrap();
         if seq == 3 {
             assert_eq!(changes.len(), 2);

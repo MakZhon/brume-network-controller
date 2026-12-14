@@ -1,7 +1,7 @@
 use super::{ApiError, AppState};
 use crate::{
     collector::{POLICY, Published, Scenario},
-    health::{Outcome, Revision, Series, SeriesState, Stamp, StreamKey, Target, Transport},
+    health::{Check, Outcome, Revision, Series, SeriesState, Stamp, StreamKey},
 };
 use axum::{
     Json,
@@ -35,22 +35,6 @@ impl Serialize for Outcome {
             }
         }
         result.end()
-    }
-}
-
-impl Serialize for Series {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        use Target::*;
-        use Transport::*;
-        serializer.serialize_str(match self {
-            Series::Network => "network",
-            Series::Service(Web, Tcp) => "web_tcp",
-            Series::Service(Web, Quic) => "web_quic",
-            Series::Service(Api, Tcp) => "api_tcp",
-            Series::Service(Api, Quic) => "api_quic",
-            Series::Service(Video, Tcp) => "video_tcp",
-            Series::Service(Video, Quic) => "video_quic",
-        })
     }
 }
 
@@ -105,6 +89,20 @@ fn read<T>(state: &AppState, query: Params<T>) -> Result<(Arc<Published>, T), Ap
     let view = Arc::clone(&state.snapshots.borrow());
     let Query(params) = query.map_err(|_| ApiError::Query(view.snapshot_id))?;
     Ok((view, params))
+}
+
+#[derive(Serialize)]
+struct Checks {
+    checks: Vec<&'static Check>,
+}
+
+pub(super) async fn checks(
+    State(state): State<AppState>,
+    query: Params<Empty>,
+) -> Result<Response, ApiError> {
+    let (view, _) = read(&state, query)?;
+    let checks = view.scenario.check_catalog().checks().collect();
+    Ok(reply(&state.run_id, &view, Checks { checks }))
 }
 
 #[derive(Serialize)]

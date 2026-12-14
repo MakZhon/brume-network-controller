@@ -48,6 +48,7 @@ pub fn with_snapshots(snapshots: Snapshots) -> Router {
         .route("/api/v1/firewall", get(firewall))
         .route("/api/v1/system", get(system))
         .route("/api/v1/health", get(monitoring::health))
+        .route("/api/v1/checks", get(monitoring::checks))
         .route("/api/v1/incidents", get(monitoring::incidents))
         .route("/api/v1/metrics", get(monitoring::metrics));
     #[cfg(feature = "dashboard")]

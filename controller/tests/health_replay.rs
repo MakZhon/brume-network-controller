@@ -102,20 +102,17 @@ fn revision(value: &str) -> Revision {
     Revision(value.strip_prefix('r').unwrap().parse().unwrap())
 }
 
-fn check(name: &str) -> (Target, Transport) {
-    let (target, transport) = name.split_once('_').unwrap();
-    let target = match target {
-        "web" => Target::Web,
-        "api" => Target::Api,
-        "video" => Target::Video,
-        _ => panic!("invalid target: {target}"),
+fn check(name: &str) -> (ServiceId, CheckId) {
+    let id = match name {
+        "web_tcp" => CheckId::WebTcp,
+        "web_quic" => CheckId::WebQuic,
+        "api_tcp" => CheckId::ApiTcp,
+        "api_quic" => CheckId::ApiQuic,
+        "video_tcp" => CheckId::VideoTcp,
+        "video_quic" => CheckId::VideoQuic,
+        _ => panic!("invalid check: {name}"),
     };
-    let transport = match transport {
-        "tcp" => Transport::Tcp,
-        "quic" => Transport::Quic,
-        _ => panic!("invalid transport: {transport}"),
-    };
-    (target, transport)
+    (ServiceId::Youtube, id)
 }
 
 fn measurement(value: &str, reason: Option<&str>) -> Measurement {
@@ -176,8 +173,8 @@ impl Suite {
         let series = if row == "network" {
             Series::Network
         } else {
-            let (target, transport) = check(row);
-            Series::Service(target, transport)
+            let (service, id) = check(row);
+            Series::Service(service, id)
         };
         (self.streams[source].key(), series)
     }
@@ -221,6 +218,7 @@ fn reason_name(outcome: Outcome) -> &'static str {
         Outcome::Unknown(UnknownReason::ExpiredMedia) => "expired_media",
         Outcome::Unknown(UnknownReason::BaselineConflict) => "baseline_conflict",
         Outcome::Unknown(UnknownReason::BaselineMissing) => "baseline_missing",
+        Outcome::Unknown(UnknownReason::ProtocolMismatch) => "protocol_mismatch",
         Outcome::Unknown(UnknownReason::BaselineDown) | Outcome::Fail(Failure::BaselineDown) => {
             "baseline_down"
         }

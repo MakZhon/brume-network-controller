@@ -1,6 +1,6 @@
 # Brume Network Controller (BNC)
 
-**Status: M0–M2B — локальная read-only демонстрация в WSL. Данные исключительно MOCK.**
+**Status: M0–M2B.1 — локальная read-only демонстрация в WSL. Данные исключительно MOCK.**
 Production Brume не требуется. Планы последующих этапов ниже не являются возможностями текущей сборки.
 
 A small, self-hosted control plane for the GL.iNet Brume 3 (GL-MT5000), starting with the existing zapret2 installation. The local demo displays synthetic OpenWrt snapshots. Future milestones are described in [the roadmap](docs/ROADMAP.md).
@@ -54,19 +54,39 @@ BNC_SCENARIO=demo make dev
 ```
 
 Варианты: `demo` (по умолчанию), `quic_only`, `network_only`, `revision_change`,
-`retention`. Все последовательности конечны. Через 90 секунд после последнего
+`retention`, `multi_service`. Все последовательности конечны. Через 90 секунд после последнего
 замера наблюдавшийся поток становится `stale`. Меню MOCK в Dashboard выбирает только
 fixtures M1. Снимки M2B доступны через GET:
 
 ```bash
+curl --noproxy '*' http://127.0.0.1:8787/api/v1/checks
 curl --noproxy '*' http://127.0.0.1:8787/api/v1/health
 curl --noproxy '*' http://127.0.0.1:8787/api/v1/incidents
 curl --noproxy '*' 'http://127.0.0.1:8787/api/v1/metrics?window=1h'
 curl --noproxy '*' 'http://127.0.0.1:8787/api/v1/metrics?window=24h'
 ```
 
-Как читать `snapshot_id`, интервалы, пропуски и причины переходов:
+Как читать `(run_id, snapshot_id)`, интервалы, пропуски и причины переходов:
 [docs/M2B_RUST.md](docs/M2B_RUST.md). О модели без таймеров: [docs/M2A_RUST.md](docs/M2A_RUST.md).
+
+### M2B.1: независимые проверки YouTube и Discord
+
+Для запуска только API из корня проекта:
+
+```bash
+BNC_SCENARIO=multi_service cargo run --locked --manifest-path controller/Cargo.toml
+```
+
+В `multi_service` один клиент за девять циклов даёт два независимых инцидента.
+На 60-й секунде открывается `discord.voice_media`. На 150-й он закрывается и в том
+же снимке открывается `video_quic`. На 240-й видео восстанавливается, на 330-й
+поток устаревает. Три остальных потока остаются без измерений.
+
+`GET /api/v1/checks` описывает 12 рядов этого сценария или 7 рядов прежних сценариев.
+Для сопоставления используйте `series`, для группировки — `service_id` и `check_id`.
+У сети `service_id: null`. В каждом потоке одна общая пара контрольных измерений.
+Успешная сигнализация Discord не подтверждает передачу звука, а проверка с роутера
+не подтверждает работу видео или голоса у клиента. [Каталог, примеры и добавление сервиса](docs/M2B_1_RUST.md).
 
 ### Проверки и сборка
 
