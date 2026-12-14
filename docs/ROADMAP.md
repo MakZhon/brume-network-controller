@@ -33,7 +33,7 @@ The [M2 plan](BNC_M2.md) describes the proposal. [M2A task](OPENCODE_M2A.md) and
 | M2A | Deterministic Rust model and fixture replay | Detect path-specific incidents, reject duplicate and stale revisions, distinguish missing data and recovery. No real I/O. |
 | M2B | Independent mock sampler, bounded RAM aggregates and read-only views | Progress without a browser. Repeated GETs add zero samples. Validate retention with virtual time. |
 | [M2B.1](M2B_1_RUST.md) | Typed check catalog, `GET /api/v1/checks`, synthetic YouTube and Discord monitoring | One shared network vote per stream and cycle. At 150 s voice recovers while video degrades. Preserve all five M2B scenarios and bound both metric windows. |
-| M2C | Svelte health matrix, evidence and incident timeline | Label mock data, scope and freshness. A stalled video is visible while the homepage still works. |
+| [M2C](M2C.md) | Svelte health matrix, evidence and incident timeline | Label mock data, scope and freshness. A stalled video is visible while the homepage still works. |
 | M2D | Future isolated lab and optional client-side verification | Check actual media bytes, HTTP/3 versus TCP and router OUTPUT versus client FORWARD. Measure resource use. A live Brume or LAN probe requires separate authorization. |
 
 Keep M2A–C on deterministic data and loopback only. Reserve optional capped capture/export for a separate diagnostic decision after lab validation. No always-on collection or automatic remediation. A failed control group on one path must never be reported as proof of provider blocking.

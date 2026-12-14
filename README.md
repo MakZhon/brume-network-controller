@@ -1,6 +1,6 @@
 # Brume Network Controller (BNC)
 
-**Status: M0–M2B.1 — локальная read-only демонстрация в WSL. Данные исключительно MOCK.**
+**Status: M0–M2C — локальная read-only демонстрация в WSL. Данные исключительно MOCK.**
 Production Brume не требуется. Планы последующих этапов ниже не являются возможностями текущей сборки.
 
 A small, self-hosted control plane for the GL.iNet Brume 3 (GL-MT5000), starting with the existing zapret2 installation. The local demo displays synthetic OpenWrt snapshots. Future milestones are described in [the roadmap](docs/ROADMAP.md).
@@ -87,6 +87,31 @@ BNC_SCENARIO=multi_service cargo run --locked --manifest-path controller/Cargo.t
 У сети `service_id: null`. В каждом потоке одна общая пара контрольных измерений.
 Успешная сигнализация Discord не подтверждает передачу звука, а проверка с роутера
 не подтверждает работу видео или голоса у клиента. [Каталог, примеры и добавление сервиса](docs/M2B_1_RUST.md).
+
+### M2C: «Доступность» в Dashboard
+
+После установки зависимостей из корня проекта:
+
+```bash
+BNC_SCENARIO=multi_service make dev
+```
+
+Для запуска уже собранного варианта:
+
+```bash
+make build
+BNC_SCENARIO=multi_service ./controller/target/release/brume-controller
+```
+
+Откройте **http://127.0.0.1:8787/** → **Доступность** → **Проверки**.
+Выберите «Клиент A · IPv4 · FORWARD». На `01:00` в Discord виден сбой голоса,
+на `02:30` в YouTube — сбой видео HTTP/3 при работающей странице. В этот момент
+в истории уже есть восстановление голоса. Время считается от старта сборщика.
+
+«Устройства» показывает все потоки, «Инциденты» — события выбранного потока.
+«Обновить» читает снимок сразу; пока раздел виден, Dashboard обновляет его и
+автоматически. Сценарий задаётся при запуске. Меню MOCK в других разделах
+управляет только снимками M1. [Как читать матрицу, график и историю](docs/M2C.md).
 
 ### Проверки и сборка
 

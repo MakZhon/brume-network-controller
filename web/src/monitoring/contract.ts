@@ -1,0 +1,231 @@
+// Infer the wire types from the checks applied to untrusted JSON. Unknown fields
+// are retained (in particular, they are visible in the raw measurement view).
+type Guard<T> = (v: unknown) => v is T
+type Value<G> = G extends Guard<infer T> ? T : never
+const record = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v)
+function shape<G extends Record<string, Guard<unknown>>>(fields: G) {
+  const entries = Object.entries(fields)
+  return (v: unknown): v is { [K in keyof G]: Value<G[K]> } =>
+    record(v) && entries.every(([k, valid]) => valid(v[k]))
+}
+const text = (v: unknown): v is string => typeof v === 'string' && v.trim().length > 0
+const uint = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0
+const positive = (v: unknown): v is number => uint(v) && v > 0
+const oneOf = <T extends string>(...options: T[]) =>
+  (v: unknown): v is T => text(v) && options.some(option => option === v)
+const nullable = <T>(valid: Guard<T>) => (v: unknown): v is T | null => v === null || valid(v)
+const protocol = (v: unknown): v is string | undefined => v === undefined || text(v)
+const list = <T>(valid: Guard<T>) => (v: unknown): v is T[] => Array.isArray(v) && v.every(valid)
+const rows = <T>(valid: Guard<T>) => (v: unknown): v is Record<string, T> =>
+  record(v) && Object.values(v).every(valid)
+
+export const envelope = shape({
+  api_version: oneOf('v1'), source: oneOf('mock'), scenario: text, run_id: text,
+  snapshot_id: positive, at_s: uint, finished: (v): v is boolean => typeof v === 'boolean',
+})
+type Header = Value<typeof envelope>
+const check = shape({
+  series: text, service_id: nullable(text), check_id: text,
+  capability: text, probe_kind: text, expected_protocol: protocol,
+})
+const key = shape({ probe_id: text, path: oneOf('forward', 'output'), family: oneOf('v4', 'v6') })
+const stamp = shape({ seq: positive, observed_at: uint, received_at: uint })
+const id = shape({ stream: key, revision: positive, series: text, opened_seq: positive })
+const resultFields = shape({
+  outcome: oneOf('pass', 'fail', 'unknown', 'unsupported'), reason: nullable(text),
+})
+const result = (v: unknown): v is Value<typeof resultFields> => resultFields(v)
+  && (v.outcome === 'pass' ? v.reason === null : v.reason !== null)
+  && (v.outcome !== 'unsupported' || v.reason === 'unsupported_transport')
+const rawFields = shape({
+  observed_protocol: protocol, http_code: nullable(uint), duration_ms: nullable(uint),
+  media_bytes: nullable(uint), ttfb_ms: nullable(uint),
+})
+const measurement = (v: unknown): v is Value<typeof rawFields> & Value<typeof result> =>
+  rawFields(v) && result(v)
+const controls = shape({ controls: list(measurement) })
+const service = shape({ service: nullable(measurement) })
+const raw = (v: unknown): v is Value<typeof controls> | Value<typeof service> =>
+  (controls(v) && v.controls.length === 2 && !('service' in v)) || (service(v) && !('controls' in v))
+const sample = shape({ stamp, raw, assessed: result })
+const samples = (v: unknown): v is Sample[] => list(sample)(v) && v.length <= 5
+  && v.every((item, i) => !i || item.stamp.seq > v[i - 1].stamp.seq)
+// Mirrors collector::POLICY in M2B.1. The closing pass resets the counter
+// before publication. API v1 does not expose a configurable threshold.
+export const RECOVERY_PASSES = 3
+const row = shape({
+  status: oneOf('unknown', 'unsupported', 'stale', 'healthy', 'suspect', 'degraded', 'network_outage'),
+  active: nullable(id), recovery_streak: uint, latest: nullable(sample), window: samples,
+})
+const streamFields = { key, revision: positive }
+const health = shape({
+  accepted_cycles: uint, ignored_cycles: uint, stale_after_s: positive,
+  streams: list(shape({
+    ...streamFields, last: nullable(stamp), freshness: oneOf('unknown', 'stale', 'fresh'), series: rows(row),
+  })),
+})
+const transition = { id, seq: positive, at_s: uint, evidence: samples }
+const opening = shape({ ...transition, change: shape({ event: oneOf('opened'), detail: text }) })
+const recovered = shape({ event: oneOf('recovered') })
+const replaced = shape({ event: oneOf('superseded'), detail: shape({ by: positive }) })
+const closing = shape({
+  ...transition,
+  change: (v): v is Value<typeof recovered> | Value<typeof replaced> => recovered(v) || replaced(v),
+})
+const history = shape({
+  active: list(opening), completed: list(shape({ opened: opening, closed: closing })),
+})
+const counts = shape({
+  pass: uint, fail: uint, unknown: uint, unsupported: uint, valid: uint, skipped: uint,
+  success_percent: nullable((v): v is number => typeof v === 'number' && v >= 0 && v <= 100),
+})
+const bucket = nullable((v): v is Counts => counts(v) && v.pass + v.fail === v.valid
+  && v.unknown + v.unsupported === v.skipped
+  && (v.valid === 0 ? v.success_percent === null
+    : v.success_percent !== null && Math.abs(v.success_percent - 100 * v.pass / v.valid) < 1e-9))
+const metrics = shape({
+  from_s: uint, current_start_s: uint, interval_s: positive, max_completed: positive,
+  streams: list(shape({
+    ...streamFields, series: rows(shape({ completed: list(bucket), completed_total: bucket, current: bucket })),
+  })),
+})
+
+export type Period = '1h' | '24h'
+export type Check = Value<typeof check>
+export type Key = Value<typeof key>
+export type Sample = Value<typeof sample>
+export type Row = Value<typeof row>
+export type Counts = Value<typeof counts>
+export type Incident = { opened: Value<typeof opening>; closed?: Value<typeof closing> }
+export type Stream = Value<typeof health>['streams'][number] & {
+  buckets: Value<typeof metrics>['streams'][number]['series']
+  incidents: Incident[]
+}
+export type Frame = Header & {
+  period: Period
+  catalog: Map<string, Check>
+  streams: Map<string, Stream>
+  grid: Pick<Value<typeof metrics>, 'from_s' | 'current_start_s' | 'interval_s'>
+  cycles: number
+}
+export const streamKey = (k: Key) => JSON.stringify([k.probe_id, k.path, k.family])
+export const incidentKey = (i: Value<typeof id>) =>
+  JSON.stringify([streamKey(i.stream), i.revision, i.series, i.opened_seq])
+
+export class InvalidFrame extends Error {}
+export class Conflict extends Error {}
+function requireValid(condition: unknown): asserts condition {
+  if (!condition) throw new InvalidFrame()
+}
+function data<T>(response: unknown, valid: Guard<T>) {
+  requireValid(record(response) && valid(response.data))
+  return response.data
+}
+
+// Check the counters behind the graph and its headline, excluding the open interval.
+function totalsMatch({ completed, completed_total: total }: Stream['buckets'][string]) {
+  let present = false, pass = 0, fail = 0, unknown = 0, unsupported = 0
+  for (const b of completed) {
+    if (!b) continue
+    present = true
+    pass += b.pass
+    fail += b.fail
+    unknown += b.unknown
+    unsupported += b.unsupported
+  }
+  if (!total) return !present
+  return present && total.pass === pass && total.fail === fail
+    && total.unknown === unknown && total.unsupported === unsupported
+}
+
+// Validate the backend's snapshot without running its incident policy in the UI.
+function consistentRow(row: Row, stale: boolean, network: boolean) {
+  const { active, latest, status, window, recovery_streak } = row
+  if (recovery_streak >= RECOVERY_PASSES) return false
+  if (!latest) return status === 'unknown'
+  if (stale) return status === 'stale' && !window.length && !recovery_streak
+  const last = window.at(-1)
+  const { outcome, reason } = latest.assessed
+  if (last && (last.stamp.seq !== latest.stamp.seq || last.stamp.received_at !== latest.stamp.received_at
+    || last.assessed.outcome !== outcome || last.assessed.reason !== reason)) return false
+  if (recovery_streak && outcome !== 'pass') return false
+  if (outcome === 'unknown' || outcome === 'unsupported') return status === outcome
+  if (!active) return status === (outcome === 'pass' ? 'healthy' : 'suspect')
+  return (recovery_streak > 0) === (outcome === 'pass')
+    && status === (network ? 'network_outage' : 'degraded')
+}
+
+export function combine(responses: unknown[], period: Period): Frame {
+  requireValid(responses.length === 4 && responses.every(envelope))
+  const { api_version, source, run_id, snapshot_id, scenario, at_s, finished } = responses[0]
+  if (responses.some(r => r.run_id !== run_id || r.snapshot_id !== snapshot_id
+    || r.scenario !== scenario || r.at_s !== at_s || r.finished !== finished)) throw new Conflict()
+
+  const { checks } = data(responses[0], shape({ checks: list(check) }))
+  const state = data(responses[1], health)
+  const events = data(responses[2], history)
+  const grid = data(responses[3], metrics)
+  const catalog = new Map(checks.map(c => [c.series, c]))
+  const pairs = new Set(checks.map(c => JSON.stringify([c.service_id, c.check_id])))
+  requireValid(checks.length > 1 && catalog.size === checks.length && pairs.size === checks.length
+    && checks.filter(c => c.service_id === null).length === 1)
+
+  const { from_s, interval_s, current_start_s, max_completed } = grid
+  const length = (current_start_s - from_s) / interval_s
+  requireValid(interval_s === (period === '1h' ? 60 : 600) && max_completed === (period === '1h' ? 60 : 144)
+    && current_start_s === at_s - at_s % interval_s && from_s === Math.max(0, current_start_s - interval_s * max_completed))
+  const byKey = new Map(grid.streams.map(s => [streamKey(s.key), s]))
+  const streams = new Map<string, Stream>()
+  const active = new Set<string>()
+  requireValid(byKey.size > 0 && byKey.size === grid.streams.length && byKey.size === state.streams.length)
+  const matches = (s: Sample, c: Check) => s.stamp.received_at <= at_s
+    && ('controls' in s.raw) === (c.service_id === null)
+  for (const stream of state.streams) {
+    const k = streamKey(stream.key)
+    const stats = byKey.get(k)
+    requireValid(!streams.has(k) && stats?.revision === stream.revision
+      && Object.keys(stats.series).length === catalog.size && Object.keys(stream.series).length === catalog.size
+      && (stream.last === null) === (stream.freshness === 'unknown'))
+    const stale = stream.freshness === 'stale'
+    if (stream.last) requireValid(stale === (at_s - stream.last.received_at >= state.stale_after_s))
+    for (const c of checks) {
+      requireValid(Object.hasOwn(stream.series, c.series) && Object.hasOwn(stats.series, c.series))
+      const { latest, window, active: current, recovery_streak } = stream.series[c.series]
+      requireValid(stats.series[c.series].completed.length === length && window.every(s => matches(s, c)))
+      requireValid(totalsMatch(stats.series[c.series]) && consistentRow(stream.series[c.series], stale, c.service_id === null))
+      if (latest) {
+        requireValid(matches(latest, c) && latest.stamp.seq === stream.last?.seq
+          && latest.stamp.received_at === stream.last.received_at)
+      } else requireValid(!stream.last && !window.length && !current)
+      if (current) {
+        requireValid(current.series === c.series && streamKey(current.stream) === k && current.revision === stream.revision)
+        active.add(incidentKey(current))
+      } else requireValid(!recovery_streak)
+    }
+    streams.set(k, { ...stream, buckets: stats.series, incidents: [] })
+  }
+  const seen = new Set<string>()
+  function add({ opened, closed }: Incident) {
+    const { id } = opened
+    const k = incidentKey(id)
+    const stream = streams.get(streamKey(id.stream))
+    const c = catalog.get(id.series)
+    requireValid(stream && c && !seen.has(k) && opened.seq === id.opened_seq && id.revision <= stream.revision)
+    for (const event of [opened, closed]) {
+      if (event) requireValid(event.at_s <= at_s && event.evidence.length > 0
+        && event.evidence.every(s => matches(s, c) && s.stamp.received_at <= event.at_s))
+    }
+    if (closed) requireValid(k === incidentKey(closed.id) && closed.at_s >= opened.at_s)
+    else requireValid(active.delete(k))
+    seen.add(k)
+    stream.incidents.push({ opened, closed })
+  }
+  events.active.forEach(opened => add({ opened }))
+  events.completed.forEach(add)
+  requireValid(!active.size)
+  return {
+    api_version, source, run_id, snapshot_id, scenario, at_s, finished, period, catalog, streams,
+    grid: { from_s, interval_s, current_start_s }, cycles: state.accepted_cycles,
+  }
+}

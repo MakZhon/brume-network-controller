@@ -2,16 +2,18 @@
   import { onMount } from 'svelte'
   import {
     AlertCircle, ChevronDown, FlaskConical, History, LayoutDashboard,
-    LockKeyhole, RefreshCw, Server, Clock3, LoaderCircle,
+    LockKeyhole, RefreshCw, Server, Clock3, LoaderCircle, Activity,
   } from '@lucide/svelte'
   import { loadStatus, scenarios, type Scenario, type Snapshot } from './api'
   import { engineLabel, queueLabel, time } from './display'
   import Overview from './Overview.svelte'
   import System from './System.svelte'
+  import Availability from './monitoring/Availability.svelte'
   import './style.css'
 
   const tabs = [
     { name: 'Обзор', icon: LayoutDashboard, title: 'Обзор сети' },
+    { name: 'Доступность', icon: Activity, title: 'Доступность сервисов' },
     { name: 'Система', icon: Server, title: 'Система' },
     { name: 'Журнал', icon: History, title: 'Журнал снимков' },
   ]
@@ -59,20 +61,32 @@
     </nav>
     <div class="mode">
       <span class="lock"><LockKeyhole size={15} />Только чтение</span>
-      <label class="mock">
-        <FlaskConical size={16}/> MOCK <ChevronDown size={14}/>
-        <select aria-label="Сценарий MOCK" title="Выберите тестовый снимок" disabled={loading}
-          value={scenario} onchange={(e) => { scenario = e.currentTarget.value as Scenario; void refresh() }}>
-          {#each Object.entries(scenarios) as [id, label]}
-            <option value={id}>{label}</option>
-          {/each}
-        </select>
-      </label>
+      {#if tab === 1}
+        <span class="mock"><FlaskConical size={16}/> MOCK</span>
+      {:else}
+        <label class="mock">
+          <FlaskConical size={16}/> MOCK <ChevronDown size={14}/>
+          <select aria-label="Сценарий MOCK" title="Выберите тестовый снимок" disabled={loading}
+            value={scenario} onchange={(e) => { scenario = e.currentTarget.value as Scenario; void refresh() }}>
+            {#each Object.entries(scenarios) as [id, label]}
+              <option value={id}>{label}</option>
+            {/each}
+          </select>
+        </label>
+      {/if}
     </div>
   </div>
 </header>
 
 <main class="container">
+  {#if tab === 1}
+    <Availability />
+  {:else}
+    {@render statusPage()}
+  {/if}
+</main>
+
+{#snippet statusPage()}
   <div class="title-row">
     <h1>{tabs[tab].title}</h1>
     <div class="timestamp" aria-live="polite">
@@ -94,7 +108,7 @@
   {#if snapshot}
     {#if tab === 0}
       <Overview data={snapshot.data} />
-    {:else if tab === 1}
+    {:else if tab === 2}
       <System data={snapshot.data}/>
     {:else}
       <section class="card journal">
@@ -124,4 +138,4 @@
   {:else if loading}
     <div class="loading" role="status"><LoaderCircle class="spin"/>Чтение локального снимка…</div>
   {/if}
-</main>
+{/snippet}
