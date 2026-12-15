@@ -19,8 +19,9 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["f
 
 [dev-dependencies]
 futures-util = { version = "0.3", default-features = false }
+h2 = "0.4.16"
 http-body-util = "0.1"
-hyper = { version = "1", features = ["client", "http1", "server"] }
+hyper = { version = "1", features = ["client", "http1", "http2", "server"] }
 hyper-util = { version = "0.1", features = ["service", "tokio"] }
 rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs"] }
 rustls = { version = "0.23.49", default-features = false, features = ["std", "aws_lc_rs", "tls12"] }

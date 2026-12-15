@@ -1,17 +1,21 @@
-//! One HTTP/1.1 request on a test-owned socket. No URL resolver or connection pool.
-use super::tls;
+//! One request on a test-owned socket. No URL resolver or connection pool.
+use super::{driver, tls};
 use axum::{
     body::Body,
     http::{Request, StatusCode, Version, header::HOST},
 };
 use brume_controller::health::{Failure, Measurement, Outcome, Protocol};
+use futures_util::future::Either;
 use http_body_util::BodyExt;
-use hyper::client::conn::http1;
+use hyper::client::conn::{http1, http2};
 use hyper_util::rt::TokioIo;
 use rustls::{
     AlertDescription, CertificateError, Error as TlsError, ProtocolVersion, pki_types::ServerName,
 };
-use std::net::{Ipv4Addr, SocketAddr};
+use std::{
+    error::Error,
+    net::{Ipv4Addr, SocketAddr},
+};
 use tokio::{
     io::{AsyncRead, AsyncWrite},
     net::{TcpListener, TcpStream},
@@ -31,6 +35,15 @@ const TLS_TOTAL: Duration = Duration::from_millis(1300);
 pub enum Transport<'a> {
     PlainTcp,
     TlsTcp(&'a tls::Lab),
+}
+
+impl Transport<'_> {
+    pub fn http(self) -> tls::Http {
+        match self {
+            Self::PlainTcp => tls::Http::H1,
+            Self::TlsTcp(lab) => lab.http,
+        }
+    }
 }
 
 // Offset-based so a repeated, missing or reordered block isn't a valid prefix.
@@ -78,10 +91,27 @@ pub enum Problem {
     FirstBody,
     Idle,
     Deadline,
+    StreamReset(h2::Reason),
     BrokenBody,
     ShortBody,
     TooLarge,
     WrongContent,
+}
+
+// A peer can reset the stream while we await headers or read the body.
+fn stream_problem(error: &(dyn Error + 'static), fallback: Problem) -> Problem {
+    let mut cause = Some(error);
+    while let Some(err) = cause {
+        if let Some(h2) = err.downcast_ref::<h2::Error>()
+            && h2.is_reset()
+            && h2.is_remote()
+            && let Some(reason) = h2.reason()
+        {
+            return Problem::StreamReset(reason);
+        }
+        cause = err.source();
+    }
+    fallback
 }
 
 fn tls_problem(error: std::io::Error) -> Problem {
@@ -110,8 +140,22 @@ fn tls_problem(error: std::io::Error) -> Problem {
     }
 }
 
+#[derive(Debug, Default, PartialEq, Eq)]
+pub enum Phase {
+    #[default]
+    Connect,
+    Tls,
+    HttpSetup,
+    Headers,
+    FirstBody,
+    Body,
+    Complete,
+}
+
 #[derive(Debug, Default)]
 pub struct Progress {
+    pub phase: Phase,
+    pub requested: Version,
     connected: bool,
     pub tcp: Option<Duration>,
     pub tls: Option<Duration>,
@@ -165,6 +209,7 @@ impl Reading {
                 | Problem::TlsInterrupted(_)
                 | Problem::Http
                 | Problem::Status
+                | Problem::StreamReset(_)
                 | Problem::BrokenBody
                 | Problem::ShortBody
                 | Problem::TooLarge
@@ -174,7 +219,10 @@ impl Reading {
         let millis = |d: Duration| u32::try_from(d.as_millis()).ok();
         Some(Measurement {
             outcome,
-            observed_protocol: self.progress.connected.then_some(Protocol::Tcp),
+            observed_protocol: match self.progress.http_version {
+                Some(Version::HTTP_2) => Some(Protocol::Http2),
+                _ => self.progress.connected.then_some(Protocol::Tcp),
+            },
             http_code: self.progress.code,
             ttfb_ms: self.progress.first.and_then(millis),
             duration_ms: millis(self.elapsed),
@@ -239,13 +287,38 @@ pub async fn read(
     transport: Transport<'_>,
     first_block: oneshot::Sender<()>,
 ) -> Option<Reading> {
+    driver::run(async |exec| {
+        read_scoped(listener, requested, target, transport, first_block, exec).await
+    })
+    .await
+}
+
+pub async fn read_scoped(
+    listener: &TcpListener,
+    requested: SocketAddr,
+    target: Target,
+    transport: Transport<'_>,
+    first_block: oneshot::Sender<()>,
+    exec: driver::Scoped,
+) -> Option<Reading> {
     let bound = listener.local_addr().unwrap();
     if requested != bound || bound.ip() != Ipv4Addr::LOCALHOST {
         return None;
     }
     let budget = Budget::new(transport);
-    let mut progress = Progress::default();
-    let exchange = exchange(bound, target, transport, budget, &mut progress, first_block);
+    let mut progress = Progress {
+        requested: transport.http().version(),
+        ..Progress::default()
+    };
+    let exchange = exchange(
+        bound,
+        target,
+        transport,
+        budget,
+        &mut progress,
+        first_block,
+        exec,
+    );
     let result = timeout_at(budget.total_by, exchange)
         .await
         .unwrap_or(Err(Problem::Deadline));
@@ -253,6 +326,10 @@ pub async fn read(
     // Include final validation in the total budget. Keep earlier failures.
     let result = match result {
         Ok(()) if elapsed >= budget.total_by - budget.start => Err(Problem::Deadline),
+        Ok(()) => {
+            progress.phase = Phase::Complete;
+            Ok(())
+        }
         other => other,
     };
     Some(Reading {
@@ -270,6 +347,7 @@ async fn exchange(
     budget: Budget,
     progress: &mut Progress,
     first_block: oneshot::Sender<()>,
+    exec: driver::Scoped,
 ) -> Result<(), Problem> {
     let socket = budget
         .before(
@@ -290,10 +368,12 @@ async fn exchange(
                 budget,
                 progress,
                 first_block,
+                exec,
             )
             .await
         }
         Transport::TlsTcp(lab) => {
+            progress.phase = Phase::Tls;
             let name = ServerName::try_from(tls::NAME).unwrap();
             let start = Instant::now();
             let negotiated = budget
@@ -312,52 +392,66 @@ async fn exchange(
                 .map(|p| String::from_utf8_lossy(p).into_owned());
             match session.alpn_protocol() {
                 None => return Err(Problem::MissingAlpn),
-                Some(tls::HTTP11) => {}
+                Some(selected) if selected == lab.http.alpn() => {}
                 Some(_) => return Err(Problem::NoCommonAlpn),
             }
             let host = format!("{}:{}", tls::NAME, bound.port());
-            http(stream, host, target, budget, progress, first_block).await
+            http(stream, host, target, budget, progress, first_block, exec).await
         }
     }
 }
 
 async fn http(
-    stream: impl AsyncRead + AsyncWrite + Unpin,
+    stream: impl AsyncRead + AsyncWrite + Unpin + Send + 'static,
     host: String,
     target: Target,
     budget: Budget,
     progress: &mut Progress,
     first_block: oneshot::Sender<()>,
+    exec: driver::Scoped,
 ) -> Result<(), Problem> {
+    progress.phase = Phase::HttpSetup;
     let header_start = Instant::now();
     let first_by = budget.first_by(header_start);
-    let mut builder = http1::Builder::new();
-    builder.max_buf_size(16 * 1024);
-    let (mut sender, connection) = budget
-        .before(
-            first_by,
-            Problem::FirstResponse,
-            builder.handshake(TokioIo::new(stream)),
-        )
-        .await?
-        .map_err(|_| Problem::Http)?;
-    let request = Request::get(target.path())
-        .header(HOST, host)
-        .body(Body::empty())
-        .unwrap();
+    let io = TokioIo::new(stream);
+    // Both driver setup and the response share one absolute header deadline.
+    let setup = async {
+        if progress.requested == Version::HTTP_2 {
+            let (mut sender, connection) = http2::handshake(exec, io).await?;
+            let request = Request::get(format!("https://{host}{}", target.path()))
+                .version(Version::HTTP_2)
+                .body(Body::empty())
+                .unwrap();
+            Ok::<_, hyper::Error>((
+                Either::Left(sender.send_request(request)),
+                Either::Left(connection),
+            ))
+        } else {
+            let (mut sender, connection) = http1::Builder::new()
+                .max_buf_size(16 * 1024)
+                .handshake(io)
+                .await?;
+            let request = Request::get(target.path())
+                .header(HOST, host)
+                .body(Body::empty())
+                .unwrap();
+            Ok((
+                Either::Right(sender.send_request(request)),
+                Either::Right(connection),
+            ))
+        }
+    };
+    let ready = budget.before(first_by, Problem::FirstResponse, setup).await;
+    progress.headers = Some(header_start.elapsed());
+    let (sent, connection) = ready?.map_err(|_| Problem::Http)?;
+    progress.phase = Phase::Headers;
     let receive = async {
-        let response = budget
-            .before(
-                first_by,
-                Problem::FirstResponse,
-                sender.send_request(request),
-            )
-            .await;
+        let response = budget.before(first_by, Problem::FirstResponse, sent).await;
         progress.headers = Some(header_start.elapsed());
-        let response = response?.map_err(|_| Problem::Http)?;
+        let response = response?.map_err(|e| stream_problem(&e, Problem::Http))?;
         progress.http_version = Some(response.version());
         progress.code = Some(response.status().as_u16());
-        if response.version() != Version::HTTP_11 {
+        if response.version() != progress.requested {
             return Err(Problem::HttpVersion);
         }
         if response.status() != StatusCode::OK {
@@ -365,7 +459,7 @@ async fn http(
         }
         read_body(response.into_body(), target, budget, progress, first_block).await
     };
-    // Poll Hyper's driver in this future. Cancellation drops the socket too.
+    // Poll the dispatcher here. Scoped also owns Hyper's internal H2 I/O task.
     // A completed driver may still leave a final frame or an error to drain.
     tokio::pin!(receive);
     tokio::select! {
@@ -374,13 +468,17 @@ async fn http(
     }
 }
 
-async fn read_body(
-    mut body: impl hyper::body::Body<Data = axum::body::Bytes> + Unpin,
+async fn read_body<B>(
+    mut body: B,
     target: Target,
     budget: Budget,
     progress: &mut Progress,
     first_block: oneshot::Sender<()>,
-) -> Result<(), Problem> {
+) -> Result<(), Problem>
+where
+    B: hyper::body::Body<Data = axum::body::Bytes> + Unpin,
+    B::Error: Error + 'static,
+{
     let limit = if target == Target::Media {
         MEDIA_SIZE
     } else {
@@ -388,6 +486,7 @@ async fn read_body(
     };
     let mut small = Vec::new();
     let mut signal = Some(first_block);
+    progress.phase = Phase::FirstBody;
     let mut next_by = budget.first_by(Instant::now());
     loop {
         let expired = if progress.first.is_none() {
@@ -397,13 +496,14 @@ async fn read_body(
         };
         let frame = budget.before(next_by, expired, body.frame()).await?;
         let Some(frame) = frame else { break };
-        let frame = frame.map_err(|_| Problem::BrokenBody)?;
+        let frame = frame.map_err(|e| stream_problem(&e, Problem::BrokenBody))?;
         let Some(data) = frame.data_ref().filter(|data| !data.is_empty()) else {
             continue;
         };
         // TTFB here means delivery of the first nonempty body data to the
         // reader, measured from before TCP connect. Headers do not count.
         if let Some(tx) = signal.take() {
+            progress.phase = Phase::Body;
             progress.first = Some(budget.start.elapsed());
             let _ = tx.send(());
         }
@@ -514,6 +614,39 @@ async fn buffered_tail_cannot_hide_a_stall() {
     for gap in [310, 250] {
         assert_eq!(buffered(&parts(gap)).await, (Err(Problem::Idle), 7));
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn empty_data_resets_neither_first_body_nor_idle_deadline() {
+    assert_eq!(
+        buffered(&[(300, b""), (200, b"control-a")]).await,
+        (Err(Problem::FirstBody), 0)
+    );
+    assert_eq!(
+        buffered(&[(0, b"control"), (150, b""), (100, b"-a")]).await,
+        (Err(Problem::Idle), 7)
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn empty_data_and_trailers_do_not_establish_ttfb() {
+    use axum::{body::Bytes, http::HeaderMap};
+    use hyper::body::Frame;
+    let frames = [Frame::data(Bytes::new()), Frame::trailers(HeaderMap::new())];
+    let body = http_body_util::StreamBody::new(futures_util::stream::iter(
+        frames.map(Ok::<_, std::convert::Infallible>),
+    ));
+    let lab = tls::Lab::with_http(tls::Case::Trusted, tls::Http::H2);
+    let budget = Budget::new(Transport::TlsTcp(&lab));
+    let mut progress = Progress::default();
+    let (first, mut received) = oneshot::channel();
+    let result = read_body(body, Target::Media, budget, &mut progress, first).await;
+    assert_eq!(result, Err(Problem::ShortBody));
+    assert_eq!((progress.first, progress.bytes), (None, 0));
+    assert_eq!(
+        received.try_recv(),
+        Err(oneshot::error::TryRecvError::Closed)
+    );
 }
 
 #[tokio::test(start_paused = true)]

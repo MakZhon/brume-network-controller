@@ -1,3 +1,4 @@
+use axum::http::Version;
 use rcgen::{
     BasicConstraints, Certificate, CertificateParams, DnType, ExtendedKeyUsagePurpose, IsCa,
     Issuer, KeyPair, KeyUsagePurpose, date_time_ymd,
@@ -8,6 +9,29 @@ use tokio_rustls::{LazyConfigAcceptor, TlsAcceptor, TlsConnector};
 
 pub const NAME: &str = "lab.test";
 pub const HTTP11: &[u8] = b"http/1.1";
+pub const H2: &[u8] = b"h2";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Http {
+    H1,
+    H2,
+}
+
+impl Http {
+    pub fn alpn(self) -> &'static [u8] {
+        match self {
+            Self::H1 => HTTP11,
+            Self::H2 => H2,
+        }
+    }
+
+    pub fn version(self) -> Version {
+        match self {
+            Self::H1 => Version::HTTP_11,
+            Self::H2 => Version::HTTP_2,
+        }
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Case {
@@ -29,12 +53,17 @@ fn authority(name: &str) -> (Certificate, Issuer<'static, KeyPair>) {
 }
 
 pub struct Lab {
+    pub http: Http,
     pub client: TlsConnector,
     pub server: TlsAcceptor,
 }
 
 impl Lab {
     pub fn new(case: Case) -> Self {
+        Self::with_http(case, Http::H1)
+    }
+
+    pub fn with_http(case: Case, http: Http) -> Self {
         let (root, issuer) = authority("Loopback CA");
         let mut roots = RootCertStore::empty();
         roots.add(root.der().clone()).unwrap();
@@ -67,17 +96,19 @@ impl Lab {
             .unwrap();
         server.alpn_protocols = match case {
             Case::MissingAlpn => vec![],
-            Case::DisjointAlpn => vec![b"lab-incompatible".to_vec()],
-            _ => vec![HTTP11.to_vec()],
+            Case::DisjointAlpn if http == Http::H2 => vec![HTTP11.to_vec()],
+            Case::DisjointAlpn => vec![H2.to_vec()],
+            _ => vec![http.alpn().to_vec()],
         };
         let mut client = ClientConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()
             .unwrap()
             .with_root_certificates(roots)
             .with_no_client_auth();
-        client.alpn_protocols = vec![HTTP11.to_vec()];
+        client.alpn_protocols = vec![http.alpn().to_vec()];
         client.resumption = rustls::client::Resumption::disabled();
         Self {
+            http,
             client: TlsConnector::from(Arc::new(client)),
             server: TlsAcceptor::from(Arc::new(server)),
         }
@@ -85,11 +116,11 @@ impl Lab {
 }
 
 // Stop before ServerHello for controlled disconnect, timeout and cancellation tests.
-pub async fn read_hello(socket: &mut tokio::net::TcpStream) {
+pub async fn read_hello(socket: &mut tokio::net::TcpStream, http: Http) {
     let start = LazyConfigAcceptor::new(Default::default(), socket)
         .await
         .unwrap();
     let hello = start.client_hello();
     assert_eq!(hello.server_name(), Some(NAME));
-    assert!(hello.alpn().unwrap().eq([HTTP11]));
+    assert!(hello.alpn().unwrap().eq([http.alpn()]));
 }

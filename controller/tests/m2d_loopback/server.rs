@@ -1,17 +1,18 @@
-//! A single HTTP/1.1 exchange at a time; the test owns both ends.
+//! A single exchange at a time; the test owns both ends.
 use super::{
+    driver,
     probe::{self, MEDIA_SIZE, Reading, Target, Transport},
     tls,
 };
 use axum::{
     Json, Router,
-    body::Body,
-    http::{HeaderMap, StatusCode, Version, header::HOST},
+    body::{Body, Bytes},
+    http::{Request, StatusCode, Version, header::HOST},
     response::{Html, IntoResponse, Redirect, Response},
     routing::get,
 };
 use futures_util::stream;
-use hyper::server::conn::http1;
+use hyper::server::conn::{http1, http2};
 use hyper_util::{rt::TokioIo, service::TowerToHyperService};
 use std::{
     convert::Infallible,
@@ -40,7 +41,11 @@ pub enum Mode {
     Oversize,
     Short,
     Cut,
+    ResetBeforeHeaders(h2::Reason),
+    ResetStream,
+    TcpReset,
     Stall,
+    EmptyData,
     CloseAfterHello,
     NoHeaders,
     HeadersOnly,
@@ -52,6 +57,10 @@ pub enum Mode {
 
 fn media(mode: Mode) -> Body {
     let chunks = stream::unfold(0, move |offset| async move {
+        if mode == Mode::EmptyData {
+            sleep(Duration::from_millis(50)).await;
+            return Some((Ok(Vec::new()), offset));
+        }
         if mode == Mode::HeadersOnly || (offset == BLOCK && matches!(mode, Mode::Stall | Mode::Cut))
         {
             // The test releases the connection, not a guessed sleep duration.
@@ -111,6 +120,61 @@ pub async fn bind() -> TcpListener {
     TcpListener::bind("127.0.0.1:0").await.unwrap()
 }
 
+fn check_h2<B>(request: &Request<B>, host: &str, target: Target) {
+    assert_eq!(request.version(), Version::HTTP_2);
+    assert_eq!(request.method(), "GET");
+    let uri = request.uri();
+    assert_eq!(uri.scheme_str(), Some("https"));
+    assert_eq!(uri.authority().unwrap().as_str(), host);
+    assert_eq!(uri.path_and_query().unwrap().as_str(), target.path());
+}
+
+// Control the exact point of failure. Hyper's service API doesn't expose
+// the h2 handles needed to reset a stream before or after response headers.
+async fn interrupt_h2(
+    socket: impl AsyncRead + AsyncWrite + Unpin,
+    host: &str,
+    first: oneshot::Receiver<()>,
+    mode: Mode,
+    calls: &AtomicUsize,
+) {
+    let mut conn = h2::server::handshake(socket).await.unwrap();
+    let (request, mut respond) = conn.accept().await.unwrap().unwrap();
+    check_h2(&request, host, Target::Media);
+    calls.fetch_add(1, Ordering::Relaxed);
+    if let Mode::ResetBeforeHeaders(reason) = mode {
+        respond.send_reset(reason);
+        // Keep driving the connection so the peer can observe the reset.
+        assert!(
+            !matches!(conn.accept().await, Some(Ok(_))),
+            "unexpected retry"
+        );
+        return;
+    }
+    let mut body = respond
+        .send_response(axum::http::Response::new(()), false)
+        .unwrap();
+    let block: Bytes = (0..BLOCK).map(probe::reference).collect();
+    body.send_data(block, false).unwrap();
+    tokio::select! {
+        received = first => received.expect("client must observe DATA before reset"),
+        _ = conn.accept() => panic!("connection ended or another stream arrived before reset"),
+    }
+    if mode == Mode::TcpReset {
+        return; // drop the zero-linger socket; do not send an H2 frame
+    }
+    body.send_reset(h2::Reason::CANCEL);
+    println!(
+        "server: queued RST_STREAM(CANCEL) on {:?}",
+        body.stream_id()
+    );
+    // Flush RST_STREAM and keep the TCP connection alive until the peer closes.
+    assert!(
+        !matches!(conn.accept().await, Some(Ok(_))),
+        "unexpected second request"
+    );
+}
+
 pub async fn serve(
     listener: &TcpListener,
     mode: Mode,
@@ -119,6 +183,7 @@ pub async fn serve(
 ) -> usize {
     let calls = Arc::new(AtomicUsize::new(0));
     let bound = listener.local_addr().unwrap();
+    let http = transport.http();
     let host = match transport {
         Transport::PlainTcp => bound.to_string(),
         Transport::TlsTcp(_) => format!("{}:{}", tls::NAME, bound.port()),
@@ -135,29 +200,58 @@ pub async fn serve(
         let calls = calls.clone();
         router = router.route(
             target.path(),
-            get(move |headers: HeaderMap| {
+            get(move |request: Request<Body>| {
                 calls.fetch_add(1, Ordering::Relaxed);
-                assert_eq!(headers[HOST], host);
+                match http {
+                    tls::Http::H1 => assert_eq!(request.headers()[HOST], host),
+                    tls::Http::H2 => check_h2(&request, &host, target),
+                }
                 reply(target, mode)
             }),
         );
     }
     let (mut socket, _) = listener.accept().await.unwrap();
+    if mode == Mode::TcpReset {
+        socket.set_zero_linger().unwrap();
+    }
     match transport {
         Transport::PlainTcp => {
             assert_ne!(mode, Mode::CloseAfterHello);
             serve_http(&mut socket, router, mode, release).await;
         }
         Transport::TlsTcp(_) if mode == Mode::CloseAfterHello => {
-            tls::read_hello(&mut socket).await;
+            tls::read_hello(&mut socket, http).await;
         }
         Transport::TlsTcp(lab) => {
             // A client rejecting the certificate can close during accept.
             if let Ok(mut stream) = lab.server.accept(&mut socket).await {
                 let session = stream.get_ref().1;
                 assert_eq!(session.server_name(), Some(tls::NAME));
-                if session.alpn_protocol() == Some(tls::HTTP11) {
-                    serve_http(&mut stream, router, mode, release).await;
+                if let Some(alpn) = session.alpn_protocol() {
+                    assert_eq!(alpn, http.alpn());
+                    match http {
+                        tls::Http::H1 => serve_http(&mut stream, router, mode, release).await,
+                        tls::Http::H2
+                            if matches!(
+                                mode,
+                                Mode::ResetBeforeHeaders(_) | Mode::ResetStream | Mode::TcpReset
+                            ) =>
+                        {
+                            interrupt_h2(&mut stream, &host, release, mode, &calls).await;
+                        }
+                        tls::Http::H2 => driver::run(async |exec| {
+                            let connection = http2::Builder::new(exec).serve_connection(
+                                TokioIo::new(&mut stream),
+                                TowerToHyperService::new(router),
+                            );
+                            tokio::select! {
+                                biased;
+                                signal = release => signal.expect("test must release the server"),
+                                result = connection => result.expect("serve HTTP/2"),
+                            }
+                        })
+                        .await,
+                    }
                 }
             }
         }
@@ -200,12 +294,14 @@ pub async fn via(
 ) -> Reading {
     let bound = listener.local_addr().unwrap();
     let (first_tx, mut first_rx) = oneshot::channel();
-    let read = probe::read(listener, bound, target, transport, first_tx);
+    // Keep the large Hyper/TLS state machines out of the enclosing cycle's
+    // stack frame, especially in unoptimized test builds. No task is spawned.
+    let read = Box::pin(probe::read(listener, bound, target, transport, first_tx));
+    let peer = |release| Box::pin(serve(listener, mode, transport, release));
     let exchange = async {
-        // An abrupt cut omits the HTTP chunk terminator. Wait until the first
-        // data arrived before dropping the socket, even on a busy machine.
-        if mode == Mode::Cut {
-            tokio::join!(read, serve(listener, mode, transport, first_rx))
+        // Interrupt only after the client observes the first nonempty DATA.
+        if matches!(mode, Mode::Cut | Mode::ResetStream | Mode::TcpReset) {
+            tokio::join!(read, peer(first_rx))
         } else {
             let (release_tx, release_rx) = oneshot::channel();
             let client = async {
@@ -216,7 +312,7 @@ pub async fn via(
                 let _ = release_tx.send(());
                 report
             };
-            tokio::join!(client, serve(listener, mode, transport, release_rx))
+            tokio::join!(client, peer(release_rx))
         }
     };
     let (report, calls) = timeout(WATCHDOG, exchange)

@@ -110,7 +110,7 @@ async fn negotiated_alpn_cannot_override_the_http_response_version() {
 // close its TCP socket even though no TLS response was ever received.
 async fn silent_peer(listener: &TcpListener, started: oneshot::Sender<()>) {
     let (mut socket, _) = listener.accept().await.unwrap();
-    tls::read_hello(&mut socket).await;
+    tls::read_hello(&mut socket, tls::Http::H1).await;
     started.send(()).unwrap();
     assert_eq!(socket.peek(&mut [0]).await.unwrap(), 0);
 }

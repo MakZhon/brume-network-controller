@@ -1,5 +1,9 @@
-//! M2D.1 / M2D.2A: local HTTP/1.1 bytes over TCP or TLS, not playback.
+//! M2D: local HTTP/1.1 and HTTP/2 bytes, not playback.
 //! Run with `cargo test --locked --test m2d_loopback -- --nocapture` in controller/.
+#[path = "m2d_loopback/driver.rs"]
+mod driver;
+#[path = "m2d_loopback/h2_tests.rs"]
+mod h2_tests;
 #[path = "m2d_loopback/probe.rs"]
 mod probe;
 #[path = "m2d_loopback/server.rs"]
@@ -83,7 +87,12 @@ async fn unknown_destination_and_redirect_never_reach_another_listener() {
     let trap = bind().await;
     let other = trap.local_addr().unwrap();
     let lab = tls::Lab::new(tls::Case::Trusted);
-    for transport in [Transport::PlainTcp, Transport::TlsTcp(&lab)] {
+    let h2 = tls::Lab::with_http(tls::Case::Trusted, tls::Http::H2);
+    for transport in [
+        Transport::PlainTcp,
+        Transport::TlsTcp(&lab),
+        Transport::TlsTcp(&h2),
+    ] {
         let (tx, _) = oneshot::channel();
         assert!(
             probe::read(&listener, other, Target::Page, transport, tx)
@@ -93,6 +102,12 @@ async fn unknown_destination_and_redirect_never_reach_another_listener() {
         let report = server::via(&listener, Target::Page, Mode::Redirect(other), transport).await;
         assert_eq!(report.result, Err(Problem::Status));
         assert_eq!(report.measurement().unwrap().http_code, Some(307));
+        if transport.http() == tls::Http::H2 {
+            assert_eq!(
+                report.measurement().unwrap().observed_protocol,
+                Some(Protocol::Http2)
+            );
+        }
     }
     // Both binds are loopback-only. A connection, even if already closed by
     // the client, would be queued on the second nonblocking listener.
@@ -252,20 +267,36 @@ async fn adapter_keeps_the_api_stub_and_partial_download_separate_from_the_page(
 
 #[tokio::test]
 async fn three_stalls_open_only_video_then_three_full_downloads_recover_it() {
+    video_recovery(Transport::PlainTcp, Mode::Stall, Failure::Stall).await;
+}
+
+async fn video_recovery(transport: Transport<'_>, fault: Mode, failure: Failure) {
     let listener = bind().await;
     let mut model = monitor();
     let mut incident = None;
     for seq in 1..=6 {
         let (mode, bytes, outcome) = if seq <= 3 {
-            (Mode::Stall, BLOCK, Outcome::Fail(Failure::Stall))
+            (fault, BLOCK, Outcome::Fail(failure))
         } else {
             (Mode::Normal, MEDIA_SIZE, Outcome::Pass)
         };
-        let input = cycle(&listener, seq, |target| match target {
-            Target::Media => mode,
-            _ => Mode::Normal,
-        })
+        let input = cycle_via(
+            &listener,
+            seq,
+            |target| match target {
+                Target::Media => mode,
+                _ => Mode::Normal,
+            },
+            transport,
+        )
         .await;
+        if transport.http() == tls::Http::H2 {
+            assert_eq!(input.checks.len(), 3);
+            for m in input.controls.iter().chain(input.checks.values()) {
+                assert_eq!(m.observed_protocol, Some(Protocol::Http2));
+            }
+            assert!(input.controls.iter().all(|m| m.outcome == Outcome::Pass));
+        }
         let video = input.checks[&(ServiceId::Youtube, CheckId::VideoTcp)];
         assert_eq!(video.http_code, Some(200));
         assert_eq!(video.media_bytes, Some(bytes as u64));
@@ -273,6 +304,13 @@ async fn three_stalls_open_only_video_then_three_full_downloads_recover_it() {
         assert_eq!(video.outcome, outcome);
         let changes = model.apply(input.observed_at, Event::Cycle(input)).unwrap();
         let rows = &model.snapshot().streams[&stream()].series;
+        for check in [CheckId::WebQuic, CheckId::ApiQuic, CheckId::VideoQuic] {
+            let sample = rows[&Series::Service(ServiceId::Youtube, check)]
+                .latest
+                .unwrap();
+            assert_eq!(sample.raw, Raw::Service(None));
+            assert_eq!(sample.assessed, Outcome::Unknown(UnknownReason::Missing));
+        }
         for key in [
             Series::Network,
             Series::Service(ServiceId::Youtube, CheckId::WebTcp),
@@ -289,7 +327,7 @@ async fn three_stalls_open_only_video_then_three_full_downloads_recover_it() {
                 assert_eq!(changes.len(), 1);
                 let opened = &changes[0];
                 assert_eq!(opened.id.series, VIDEO);
-                assert_eq!(opened.change, Change::Opened(Failure::Stall));
+                assert_eq!(opened.change, Change::Opened(failure));
                 assert_eq!(opened.evidence.len(), 3);
                 incident = Some(opened.id.clone());
             }
