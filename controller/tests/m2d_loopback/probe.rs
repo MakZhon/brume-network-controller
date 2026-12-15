@@ -1,11 +1,11 @@
 //! One request on a test-owned socket. No URL resolver or connection pool.
 use super::{driver, tls};
 use axum::{
-    body::Body,
+    body::{Body, Bytes},
     http::{Request, StatusCode, Version, header::HOST},
 };
 use brume_controller::health::{Failure, Measurement, Outcome, Protocol};
-use futures_util::future::Either;
+use futures_util::{Stream, StreamExt, future::Either, stream};
 use http_body_util::BodyExt;
 use hyper::client::conn::{http1, http2};
 use hyper_util::rt::TokioIo;
@@ -25,8 +25,8 @@ use tokio::{
 
 pub const MEDIA_SIZE: usize = 256 * 1024;
 const SMALL_LIMIT: usize = 1024;
-const FIRST: Duration = Duration::from_millis(500);
-const IDLE: Duration = Duration::from_millis(250);
+pub const FIRST: Duration = Duration::from_millis(500);
+pub const IDLE: Duration = Duration::from_millis(250);
 const TOTAL: Duration = Duration::from_millis(900);
 pub const HANDSHAKE: Duration = Duration::from_millis(750);
 const TLS_TOTAL: Duration = Duration::from_millis(1300);
@@ -82,6 +82,8 @@ pub enum Problem {
     WrongName,
     Expired,
     Handshake,
+    LocalQuicHandshake(u64),
+    PeerQuicHandshake(u64),
     MissingAlpn,
     NoCommonAlpn,
     HttpVersion,
@@ -92,7 +94,14 @@ pub enum Problem {
     Idle,
     Deadline,
     StreamReset(h2::Reason),
+    ResponseReset(h3::error::Code),
+    RequestStopped(h3::error::Code),
+    PeerApplicationClose(u64),
+    PeerTransportClose(u64),
     BrokenBody,
+    BrokenTrailers,
+    AmbiguousH3End,
+    InvalidLength,
     ShortBody,
     TooLarge,
     WrongContent,
@@ -144,6 +153,7 @@ fn tls_problem(error: std::io::Error) -> Problem {
 pub enum Phase {
     #[default]
     Connect,
+    Quic,
     Tls,
     HttpSetup,
     Headers,
@@ -156,8 +166,9 @@ pub enum Phase {
 pub struct Progress {
     pub phase: Phase,
     pub requested: Version,
-    connected: bool,
+    tcp_connected: bool,
     pub tcp: Option<Duration>,
+    pub quic: Option<Duration>,
     pub tls: Option<Duration>,
     pub headers: Option<Duration>,
     pub tls_version: Option<ProtocolVersion>,
@@ -176,9 +187,22 @@ pub struct Reading {
     pub progress: Progress,
 }
 
+impl Progress {
+    pub fn bytes(&self) -> usize {
+        self.bytes
+    }
+
+    pub fn new(requested: Version) -> Self {
+        Self {
+            requested,
+            ..Self::default()
+        }
+    }
+}
+
 impl Reading {
     pub fn bytes(&self) -> usize {
-        self.progress.bytes
+        self.progress.bytes()
     }
 
     // v1 has no distinct failures for HTTP status, framing or payload integrity.
@@ -192,8 +216,11 @@ impl Reading {
                 | Problem::WrongName
                 | Problem::Expired
                 | Problem::Handshake
+                | Problem::LocalQuicHandshake(_)
+                | Problem::PeerQuicHandshake(_)
                 | Problem::MissingAlpn
                 | Problem::NoCommonAlpn
+                | Problem::AmbiguousH3End
                 | Problem::HttpVersion,
             ) => return None,
             Err(Problem::Idle) => Outcome::Fail(Failure::Stall),
@@ -210,7 +237,13 @@ impl Reading {
                 | Problem::Http
                 | Problem::Status
                 | Problem::StreamReset(_)
+                | Problem::ResponseReset(_)
+                | Problem::RequestStopped(_)
+                | Problem::PeerApplicationClose(_)
+                | Problem::PeerTransportClose(_)
                 | Problem::BrokenBody
+                | Problem::BrokenTrailers
+                | Problem::InvalidLength
                 | Problem::ShortBody
                 | Problem::TooLarge
                 | Problem::WrongContent,
@@ -221,7 +254,8 @@ impl Reading {
             outcome,
             observed_protocol: match self.progress.http_version {
                 Some(Version::HTTP_2) => Some(Protocol::Http2),
-                _ => self.progress.connected.then_some(Protocol::Tcp),
+                Some(Version::HTTP_3) => Some(Protocol::Http3),
+                _ => self.progress.tcp_connected.then_some(Protocol::Tcp),
             },
             http_code: self.progress.code,
             ttfb_ms: self.progress.first.and_then(millis),
@@ -232,20 +266,27 @@ impl Reading {
 }
 
 #[derive(Clone, Copy)]
-struct Budget {
-    start: Instant,
-    total_by: Instant,
+pub struct Budget {
+    pub start: Instant,
+    pub total_by: Instant,
     plain: bool,
 }
 
 impl Budget {
     fn new(transport: Transport<'_>) -> Self {
-        let start = Instant::now();
         let plain = matches!(transport, Transport::PlainTcp);
         Self {
-            start,
-            total_by: start + if plain { TOTAL } else { TLS_TOTAL },
             plain,
+            ..Self::phased(if plain { TOTAL } else { TLS_TOTAL })
+        }
+    }
+
+    pub fn phased(total: Duration) -> Self {
+        let start = Instant::now();
+        Self {
+            start,
+            total_by: start + total,
+            plain: false,
         }
     }
 
@@ -259,7 +300,7 @@ impl Budget {
         }
     }
 
-    async fn before<T>(
+    pub async fn before<T>(
         self,
         by: Instant,
         expired: Problem,
@@ -276,6 +317,30 @@ impl Budget {
         // R1: a ready future can win even when the timer is already ready.
         let value = timeout_at(by, operation).await.map_err(|_| expired)?;
         (Instant::now() < by).then_some(value).ok_or(expired)
+    }
+
+    pub fn finish(
+        self,
+        target: Target,
+        mut progress: Progress,
+        result: Result<(), Problem>,
+    ) -> Reading {
+        let elapsed = self.start.elapsed();
+        // Include final validation in the total budget. Keep earlier failures.
+        let result = match result {
+            Ok(()) if elapsed >= self.total_by - self.start => Err(Problem::Deadline),
+            Ok(()) => {
+                progress.phase = Phase::Complete;
+                Ok(())
+            }
+            other => other,
+        };
+        Reading {
+            target,
+            result,
+            elapsed,
+            progress,
+        }
     }
 }
 
@@ -306,10 +371,7 @@ pub async fn read_scoped(
         return None;
     }
     let budget = Budget::new(transport);
-    let mut progress = Progress {
-        requested: transport.http().version(),
-        ..Progress::default()
-    };
+    let mut progress = Progress::new(transport.http().version());
     let exchange = exchange(
         bound,
         target,
@@ -322,22 +384,7 @@ pub async fn read_scoped(
     let result = timeout_at(budget.total_by, exchange)
         .await
         .unwrap_or(Err(Problem::Deadline));
-    let elapsed = budget.start.elapsed();
-    // Include final validation in the total budget. Keep earlier failures.
-    let result = match result {
-        Ok(()) if elapsed >= budget.total_by - budget.start => Err(Problem::Deadline),
-        Ok(()) => {
-            progress.phase = Phase::Complete;
-            Ok(())
-        }
-        other => other,
-    };
-    Some(Reading {
-        target,
-        result,
-        elapsed,
-        progress,
-    })
+    Some(budget.finish(target, progress, result))
 }
 
 async fn exchange(
@@ -358,7 +405,7 @@ async fn exchange(
         .await;
     progress.tcp = Some(budget.start.elapsed());
     let socket = socket?.map_err(|_| Problem::Connect)?;
-    progress.connected = true;
+    progress.tcp_connected = true;
     match transport {
         Transport::PlainTcp => {
             http(
@@ -469,7 +516,7 @@ async fn http(
 }
 
 async fn read_body<B>(
-    mut body: B,
+    body: B,
     target: Target,
     budget: Budget,
     progress: &mut Progress,
@@ -479,13 +526,34 @@ where
     B: hyper::body::Body<Data = axum::body::Bytes> + Unpin,
     B::Error: Error + 'static,
 {
+    let next = stream::unfold(body, |mut body| async move {
+        let frame = body.frame().await?;
+        let data = frame
+            .map(|f| f.into_data().unwrap_or_default())
+            .map_err(|e| stream_problem(&e, Problem::BrokenBody));
+        Some((data, body))
+    });
+    consume(next, target, budget, progress, first_block, 1).await
+}
+
+// Signal after the requested prefix, independent of transport chunk sizes.
+// TTFB always uses the first nonempty chunk, never the signal threshold.
+pub async fn consume(
+    chunks: impl Stream<Item = Result<Bytes, Problem>>,
+    target: Target,
+    budget: Budget,
+    progress: &mut Progress,
+    received: oneshot::Sender<()>,
+    prefix: usize,
+) -> Result<(), Problem> {
+    tokio::pin!(chunks);
     let limit = if target == Target::Media {
         MEDIA_SIZE
     } else {
         SMALL_LIMIT
     };
     let mut small = Vec::new();
-    let mut signal = Some(first_block);
+    let mut signal = Some(received);
     progress.phase = Phase::FirstBody;
     let mut next_by = budget.first_by(Instant::now());
     loop {
@@ -494,18 +562,16 @@ where
         } else {
             Problem::Idle
         };
-        let frame = budget.before(next_by, expired, body.frame()).await?;
-        let Some(frame) = frame else { break };
-        let frame = frame.map_err(|e| stream_problem(&e, Problem::BrokenBody))?;
-        let Some(data) = frame.data_ref().filter(|data| !data.is_empty()) else {
-            continue;
+        let Some(data) = budget.before(next_by, expired, chunks.next()).await? else {
+            break;
         };
-        // TTFB here means delivery of the first nonempty body data to the
-        // reader, measured from before TCP connect. Headers do not count.
-        if let Some(tx) = signal.take() {
+        let data = data?;
+        if data.is_empty() {
+            continue;
+        }
+        if progress.first.is_none() {
             progress.phase = Phase::Body;
             progress.first = Some(budget.start.elapsed());
-            let _ = tx.send(());
         }
         next_by = Instant::now() + IDLE;
         let offset = progress.bytes;
@@ -522,7 +588,12 @@ where
                 return Err(Problem::WrongContent);
             }
         } else {
-            small.extend_from_slice(data);
+            small.extend_from_slice(&data);
+        }
+        if progress.bytes >= prefix
+            && let Some(tx) = signal.take()
+        {
+            let _ = tx.send(());
         }
     }
     let valid = match target {

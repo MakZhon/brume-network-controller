@@ -1,11 +1,15 @@
-//! M2D: local HTTP/1.1 and HTTP/2 bytes, not playback.
+//! M2D: local HTTP/1.1, HTTP/2 and HTTP/3 bytes, not playback.
 //! Run with `cargo test --locked --test m2d_loopback -- --nocapture` in controller/.
 #[path = "m2d_loopback/driver.rs"]
 mod driver;
 #[path = "m2d_loopback/h2_tests.rs"]
 mod h2_tests;
+#[path = "m2d_loopback/h3_tests.rs"]
+mod h3_tests;
 #[path = "m2d_loopback/probe.rs"]
 mod probe;
+#[path = "m2d_loopback/quic.rs"]
+mod quic;
 #[path = "m2d_loopback/server.rs"]
 mod server;
 #[path = "m2d_loopback/tls.rs"]
@@ -180,16 +184,20 @@ async fn cycle_via(
     };
     let controls = [read(Target::ControlA).await, read(Target::ControlB).await]
         .map(|m| m.unwrap_or_else(|| Measurement::new(Outcome::Unknown(UnknownReason::Missing))));
-    let mut checks = std::collections::BTreeMap::new();
+    let mut cycle = local_cycle(seq, controls);
     for (target, check) in [
         (Target::Page, CheckId::WebTcp),
         (Target::Api, CheckId::ApiTcp),
         (Target::Media, CheckId::VideoTcp),
     ] {
         if let Some(measured) = read(target).await {
-            checks.insert((ServiceId::Youtube, check), measured);
+            cycle.checks.insert((ServiceId::Youtube, check), measured);
         }
     }
+    cycle
+}
+
+fn local_cycle(seq: u64, controls: [Measurement; 2]) -> Cycle {
     Cycle {
         stream: stream(),
         revision: Revision(1),
@@ -197,7 +205,7 @@ async fn cycle_via(
         // Model seconds only. No sleeps or conversion of real probe durations.
         observed_at: (seq - 1) * PERIOD_S,
         controls,
-        checks,
+        checks: Default::default(),
     }
 }
 
@@ -272,39 +280,59 @@ async fn three_stalls_open_only_video_then_three_full_downloads_recover_it() {
 
 async fn video_recovery(transport: Transport<'_>, fault: Mode, failure: Failure) {
     let listener = bind().await;
-    let mut model = monitor();
-    let mut incident = None;
-    for seq in 1..=6 {
-        let (mode, bytes, outcome) = if seq <= 3 {
-            (fault, BLOCK, Outcome::Fail(failure))
-        } else {
-            (Mode::Normal, MEDIA_SIZE, Outcome::Pass)
-        };
-        let input = cycle_via(
+    let protocol = match transport.http() {
+        tls::Http::H1 => Protocol::Tcp,
+        tls::Http::H2 => Protocol::Http2,
+    };
+    check_recovery(protocol, failure, async |seq| {
+        cycle_via(
             &listener,
             seq,
             |target| match target {
-                Target::Media => mode,
+                Target::Media if seq <= 3 => fault,
                 _ => Mode::Normal,
             },
             transport,
         )
-        .await;
-        if transport.http() == tls::Http::H2 {
-            assert_eq!(input.checks.len(), 3);
-            for m in input.controls.iter().chain(input.checks.values()) {
-                assert_eq!(m.observed_protocol, Some(Protocol::Http2));
-            }
-            assert!(input.controls.iter().all(|m| m.outcome == Outcome::Pass));
+        .await
+    })
+    .await;
+}
+
+async fn check_recovery(protocol: Protocol, failure: Failure, sample: impl AsyncFn(u64) -> Cycle) {
+    let tcp = [CheckId::WebTcp, CheckId::ApiTcp, CheckId::VideoTcp];
+    let quic = [CheckId::WebQuic, CheckId::ApiQuic, CheckId::VideoQuic];
+    let ([page, api, media], missing, control) = if protocol == Protocol::Http3 {
+        (quic, tcp, Protocol::Tcp)
+    } else {
+        (tcp, quic, protocol)
+    };
+    let video_key = Series::Service(ServiceId::Youtube, media);
+    let mut model = monitor();
+    let mut incident = None;
+    for seq in 1..=6 {
+        let (bytes, outcome) = if seq <= 3 {
+            (BLOCK, Outcome::Fail(failure))
+        } else {
+            (MEDIA_SIZE, Outcome::Pass)
+        };
+        let input = sample(seq).await;
+        assert_eq!(input.checks.len(), 3);
+        for m in input.controls {
+            assert_eq!(m.observed_protocol, Some(control));
+            assert_eq!(m.outcome, Outcome::Pass);
         }
-        let video = input.checks[&(ServiceId::Youtube, CheckId::VideoTcp)];
-        assert_eq!(video.http_code, Some(200));
+        for m in input.checks.values() {
+            assert_eq!(m.observed_protocol, Some(protocol));
+            assert_eq!(m.http_code, Some(200));
+        }
+        let video = input.checks[&(ServiceId::Youtube, media)];
         assert_eq!(video.media_bytes, Some(bytes as u64));
         assert!(video.ttfb_ms.unwrap() <= video.duration_ms.unwrap());
         assert_eq!(video.outcome, outcome);
         let changes = model.apply(input.observed_at, Event::Cycle(input)).unwrap();
         let rows = &model.snapshot().streams[&stream()].series;
-        for check in [CheckId::WebQuic, CheckId::ApiQuic, CheckId::VideoQuic] {
+        for check in missing {
             let sample = rows[&Series::Service(ServiceId::Youtube, check)]
                 .latest
                 .unwrap();
@@ -313,20 +341,20 @@ async fn video_recovery(transport: Transport<'_>, fault: Mode, failure: Failure)
         }
         for key in [
             Series::Network,
-            Series::Service(ServiceId::Youtube, CheckId::WebTcp),
-            Series::Service(ServiceId::Youtube, CheckId::ApiTcp),
+            Series::Service(ServiceId::Youtube, page),
+            Series::Service(ServiceId::Youtube, api),
         ] {
             assert_eq!(rows[&key].status, Status::Healthy);
             assert!(rows[&key].active.is_none());
         }
-        let row = &rows[&VIDEO];
+        let row = &rows[&video_key];
         assert_eq!(row.latest.unwrap().assessed, outcome);
         assert_eq!(row.recovery_streak, [0, 0, 0, 1, 2, 0][seq as usize - 1]);
         match seq {
             3 => {
                 assert_eq!(changes.len(), 1);
                 let opened = &changes[0];
-                assert_eq!(opened.id.series, VIDEO);
+                assert_eq!(opened.id.series, video_key);
                 assert_eq!(opened.change, Change::Opened(failure));
                 assert_eq!(opened.evidence.len(), 3);
                 incident = Some(opened.id.clone());
@@ -350,7 +378,7 @@ async fn video_recovery(transport: Transport<'_>, fault: Mode, failure: Failure)
             }
         );
         println!(
-            "seq={seq} video_tcp={:?} streak={} transitions={}",
+            "seq={seq} {media:?}={:?} streak={} transitions={}",
             row.status,
             row.recovery_streak,
             changes.len()

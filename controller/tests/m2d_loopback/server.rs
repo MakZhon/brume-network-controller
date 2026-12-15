@@ -87,7 +87,7 @@ fn media(mode: Mode) -> Body {
     Body::from_stream(chunks)
 }
 
-async fn reply(target: Target, mode: Mode) -> Response {
+pub async fn reply(target: Target, mode: Mode) -> Response {
     match mode {
         Mode::NoHeaders => return pending().await,
         Mode::Stub if target == Target::Api => {
@@ -120,8 +120,8 @@ pub async fn bind() -> TcpListener {
     TcpListener::bind("127.0.0.1:0").await.unwrap()
 }
 
-fn check_h2<B>(request: &Request<B>, host: &str, target: Target) {
-    assert_eq!(request.version(), Version::HTTP_2);
+pub fn check_get<B>(request: &Request<B>, host: &str, target: Target, version: Version) {
+    assert_eq!(request.version(), version);
     assert_eq!(request.method(), "GET");
     let uri = request.uri();
     assert_eq!(uri.scheme_str(), Some("https"));
@@ -140,7 +140,7 @@ async fn interrupt_h2(
 ) {
     let mut conn = h2::server::handshake(socket).await.unwrap();
     let (request, mut respond) = conn.accept().await.unwrap().unwrap();
-    check_h2(&request, host, Target::Media);
+    check_get(&request, host, Target::Media, Version::HTTP_2);
     calls.fetch_add(1, Ordering::Relaxed);
     if let Mode::ResetBeforeHeaders(reason) = mode {
         respond.send_reset(reason);
@@ -204,7 +204,7 @@ pub async fn serve(
                 calls.fetch_add(1, Ordering::Relaxed);
                 match http {
                     tls::Http::H1 => assert_eq!(request.headers()[HOST], host),
-                    tls::Http::H2 => check_h2(&request, &host, target),
+                    tls::Http::H2 => check_get(&request, &host, target, Version::HTTP_2),
                 }
                 reply(target, mode)
             }),

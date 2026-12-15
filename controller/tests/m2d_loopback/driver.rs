@@ -1,7 +1,8 @@
-//! Hyper delegates the actual H2 socket and per-stream work to its executor.
-//! Keep that work inside the lifetime of one side of one exchange.
+//! Keep Hyper and Quinn background tasks inside one exchange.
 use hyper::rt::Executor;
 use hyper_util::rt::TokioExecutor;
+use quinn::{AsyncTimer, AsyncUdpSocket, Runtime, TokioRuntime};
+use std::{io, net::UdpSocket, pin::Pin, sync::Arc, time::Instant};
 use tokio::sync::{mpsc, oneshot};
 
 struct Task {
@@ -9,8 +10,28 @@ struct Task {
     done: oneshot::Receiver<()>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct Scoped(mpsc::Sender<Task>);
+
+// Quinn normally detaches its endpoint and connection drivers. Register them
+// with the same task scope; keep Tokio's timers and UDP implementation.
+impl Runtime for Scoped {
+    fn spawn(&self, future: Pin<Box<dyn Future<Output = ()> + Send>>) {
+        self.execute(future);
+    }
+
+    fn new_timer(&self, at: Instant) -> Pin<Box<dyn AsyncTimer>> {
+        TokioRuntime.new_timer(at)
+    }
+
+    fn now(&self) -> Instant {
+        TokioRuntime.now()
+    }
+
+    fn wrap_udp_socket(&self, socket: UdpSocket) -> io::Result<Arc<dyn AsyncUdpSocket>> {
+        TokioRuntime.wrap_udp_socket(socket)
+    }
+}
 
 impl<F: Future<Output = ()> + Send + 'static> Executor<F> for Scoped {
     fn execute(&self, future: F) {
@@ -39,7 +60,7 @@ pub async fn run<T>(operation: impl AsyncFnOnce(Scoped) -> T) -> T {
     let result = operation(Scoped(tx)).await;
     while let Some(task) = tasks.recv().await {
         let _ = task.stop.send(());
-        task.done.await.expect("Hyper task panicked");
+        task.done.await.expect("driver task panicked");
     }
     result
 }
