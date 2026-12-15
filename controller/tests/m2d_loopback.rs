@@ -1,18 +1,22 @@
-//! M2D.1: local HTTP/1.1 bytes, not playback or a measurement of a real service.
+//! M2D.1 / M2D.2A: local HTTP/1.1 bytes over TCP or TLS, not playback.
 //! Run with `cargo test --locked --test m2d_loopback -- --nocapture` in controller/.
 #[path = "m2d_loopback/probe.rs"]
 mod probe;
 #[path = "m2d_loopback/server.rs"]
 mod server;
+#[path = "m2d_loopback/tls.rs"]
+mod tls;
+#[path = "m2d_loopback/tls_tests.rs"]
+mod tls_tests;
 
 use brume_controller::{
     collector::{PERIOD_S, POLICY},
     health::{
-        Change, CheckId, Cycle, Event, Failure, Family, Monitor, Outcome, Path, Protocol, Raw,
-        Revision, Series, ServiceId, Status, StreamKey, UnknownReason,
+        Change, CheckId, Cycle, Event, Failure, Family, Measurement, Monitor, Outcome, Path,
+        Protocol, Raw, Revision, Series, ServiceId, Status, StreamKey, UnknownReason,
     },
 };
-use probe::{MEDIA_SIZE, Problem, Target};
+use probe::{MEDIA_SIZE, Problem, Target, Transport};
 use server::{BLOCK, Mode, WATCHDOG, bind, get_reading};
 use std::{io::ErrorKind, sync::Arc};
 use tokio::{net::TcpListener, sync::oneshot, time::timeout};
@@ -32,7 +36,7 @@ async fn status_200_is_not_a_payload_check() {
     ] {
         let report = get_reading(&listener, target, mode).await;
         assert_eq!(report.result, Err(reason));
-        let m = report.measurement();
+        let m = report.measurement().unwrap();
         assert_eq!(m.http_code, Some(200));
         assert!(m.ttfb_ms.is_some());
         assert_eq!(m.outcome, Outcome::Fail(Failure::Unspecified));
@@ -54,7 +58,7 @@ async fn no_response_and_headers_alone_time_out_without_a_stall() {
     ] {
         let report = get_reading(&listener, Target::Media, mode).await;
         assert_eq!(report.result, Err(reason));
-        let m = report.measurement();
+        let m = report.measurement().unwrap();
         assert_eq!(m.http_code, status);
         assert_eq!(m.media_bytes, Some(0));
         assert_eq!(m.ttfb_ms, None);
@@ -67,7 +71,7 @@ async fn frequent_small_transfers_do_not_extend_the_total_deadline() {
     let report = get_reading(&bind().await, Target::Media, Mode::Slow).await;
     assert_eq!(report.result, Err(Problem::Deadline));
     assert!((BLOCK + 1..MEDIA_SIZE).contains(&report.bytes()));
-    let m = report.measurement();
+    let m = report.measurement().unwrap();
     assert_eq!(m.http_code, Some(200));
     assert_eq!(m.media_bytes, Some(report.bytes() as u64));
     assert_eq!(m.outcome, Outcome::Fail(Failure::Timeout));
@@ -78,15 +82,18 @@ async fn unknown_destination_and_redirect_never_reach_another_listener() {
     let listener = bind().await;
     let trap = bind().await;
     let other = trap.local_addr().unwrap();
-    let (tx, _) = oneshot::channel();
-    assert!(
-        probe::read(&listener, other, Target::Page, tx)
-            .await
-            .is_none()
-    );
-    let report = get_reading(&listener, Target::Page, Mode::Redirect(other)).await;
-    assert_eq!(report.result, Err(Problem::Status));
-    assert_eq!(report.measurement().http_code, Some(307));
+    let lab = tls::Lab::new(tls::Case::Trusted);
+    for transport in [Transport::PlainTcp, Transport::TlsTcp(&lab)] {
+        let (tx, _) = oneshot::channel();
+        assert!(
+            probe::read(&listener, other, Target::Page, transport, tx)
+                .await
+                .is_none()
+        );
+        let report = server::via(&listener, Target::Page, Mode::Redirect(other), transport).await;
+        assert_eq!(report.result, Err(Problem::Status));
+        assert_eq!(report.measurement().unwrap().http_code, Some(307));
+    }
     // Both binds are loopback-only. A connection, even if already closed by
     // the client, would be queued on the second nonblocking listener.
     assert_eq!(
@@ -102,8 +109,9 @@ async fn cancelling_after_first_data_joins_the_task_and_closes_the_socket() {
     let (first_tx, first_rx) = oneshot::channel();
     let (release_tx, release_rx) = oneshot::channel();
     let client = Arc::clone(&listener);
-    let task =
-        tokio::spawn(async move { probe::read(&client, bound, Target::Media, first_tx).await });
+    let task = tokio::spawn(async move {
+        probe::read(&client, bound, Target::Media, Transport::PlainTcp, first_tx).await
+    });
     let cancel = async {
         first_rx.await.unwrap();
         task.abort();
@@ -111,7 +119,10 @@ async fn cancelling_after_first_data_joins_the_task_and_closes_the_socket() {
         release_tx.send(()).unwrap();
     };
     timeout(WATCHDOG, async {
-        tokio::join!(cancel, server::serve(&listener, Mode::Stall, release_rx));
+        tokio::join!(
+            cancel,
+            server::serve(&listener, Mode::Stall, Transport::PlainTcp, release_rx)
+        );
     })
     .await
     .expect("client did not close or server did not stop");
@@ -138,19 +149,31 @@ fn stream() -> StreamKey {
 const VIDEO: Series = Series::Service(ServiceId::Youtube, CheckId::VideoTcp);
 
 async fn cycle(listener: &TcpListener, seq: u64, mode: impl Fn(Target) -> Mode) -> Cycle {
+    cycle_via(listener, seq, mode, Transport::PlainTcp).await
+}
+
+async fn cycle_via(
+    listener: &TcpListener,
+    seq: u64,
+    mode: impl Fn(Target) -> Mode,
+    transport: Transport<'_>,
+) -> Cycle {
     let read = async |target| {
-        get_reading(listener, target, mode(target))
+        server::via(listener, target, mode(target), transport)
             .await
             .measurement()
     };
-    let controls = [read(Target::ControlA).await, read(Target::ControlB).await];
+    let controls = [read(Target::ControlA).await, read(Target::ControlB).await]
+        .map(|m| m.unwrap_or_else(|| Measurement::new(Outcome::Unknown(UnknownReason::Missing))));
     let mut checks = std::collections::BTreeMap::new();
     for (target, check) in [
         (Target::Page, CheckId::WebTcp),
         (Target::Api, CheckId::ApiTcp),
         (Target::Media, CheckId::VideoTcp),
     ] {
-        checks.insert((ServiceId::Youtube, check), read(target).await);
+        if let Some(measured) = read(target).await {
+            checks.insert((ServiceId::Youtube, check), measured);
+        }
     }
     Cycle {
         stream: stream(),
