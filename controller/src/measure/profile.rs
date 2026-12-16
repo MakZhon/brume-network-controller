@@ -48,6 +48,46 @@ pub(crate) struct Profile {
     h3: quinn::ClientConfig,
 }
 
+pub(super) fn client(
+    roots: &RootCertStore,
+    alpn: &[&[u8]],
+    versions: &[&'static rustls::SupportedProtocolVersion],
+) -> Result<ClientConfig, &'static str> {
+    let mut cfg = ClientConfig::builder_with_provider(Arc::new(
+        rustls::crypto::aws_lc_rs::default_provider(),
+    ))
+    .with_protocol_versions(versions)
+    .map_err(|_| "unsupported_tls")?
+    .with_root_certificates(roots.clone())
+    .with_no_client_auth();
+    cfg.alpn_protocols = alpn.iter().map(|p| p.to_vec()).collect();
+    cfg.resumption = rustls::client::Resumption::disabled();
+    Ok(cfg)
+}
+
+pub(super) fn h3_client(roots: &RootCertStore) -> Result<quinn::ClientConfig, &'static str> {
+    let crypto = QuicClientConfig::try_from(client(roots, &[b"h3"], &[&rustls::version::TLS13])?)
+        .map_err(|_| "unsupported_h3")?;
+    Ok(quinn::ClientConfig::new(Arc::new(crypto)))
+}
+
+pub(super) fn endpoint(
+    ip: Ipv4Addr,
+    config: &quinn::ClientConfig,
+    scope: driver::Scoped,
+) -> std::io::Result<Endpoint> {
+    let bind_ip = if ip.is_loopback() {
+        Ipv4Addr::LOCALHOST
+    } else {
+        Ipv4Addr::UNSPECIFIED
+    };
+    let socket = UdpSocket::bind((bind_ip, 0))?;
+    socket.set_nonblocking(true)?;
+    let mut client = Endpoint::new(Default::default(), None, socket, Arc::new(scope))?;
+    client.set_default_client_config(config.clone());
+    Ok(client)
+}
+
 impl Profile {
     // Only the startup environment selects this file. No request can change it.
     pub fn load() -> Result<Self, &'static str> {
@@ -93,28 +133,15 @@ impl Profile {
         if roots.is_empty() {
             return Err("invalid_ca");
         }
-        let client = |alpn: &[u8], versions: &[&'static rustls::SupportedProtocolVersion]| {
-            let mut cfg = ClientConfig::builder_with_provider(Arc::new(
-                rustls::crypto::aws_lc_rs::default_provider(),
-            ))
-            .with_protocol_versions(versions)
-            .map_err(|_| "unsupported_tls")?
-            .with_root_certificates(roots.clone())
-            .with_no_client_auth();
-            cfg.alpn_protocols = vec![alpn.to_vec()];
-            cfg.resumption = rustls::client::Resumption::disabled();
-            Ok::<_, &'static str>(cfg)
-        };
         let tcp = |http: Http| {
-            client(http.alpn(), rustls::DEFAULT_VERSIONS).map(|c| TlsConnector::from(Arc::new(c)))
+            client(&roots, &[http.alpn()], rustls::DEFAULT_VERSIONS)
+                .map(|c| TlsConnector::from(Arc::new(c)))
         };
-        let crypto = QuicClientConfig::try_from(client(b"h3", &[&rustls::version::TLS13])?)
-            .map_err(|_| "unsupported_h3")?;
         Ok(Self {
             settings,
             h1: tcp(Http::H1)?,
             h2: tcp(Http::H2)?,
-            h3: quinn::ClientConfig::new(Arc::new(crypto)),
+            h3: h3_client(&roots)?,
         })
     }
 
@@ -152,15 +179,7 @@ impl Profile {
         let by = Some(start + fallback::TOTAL);
         let dest = &self.settings.file;
         let h3 = driver::run(async |scope| {
-            let bind_ip = if dest.address.ip().is_loopback() {
-                Ipv4Addr::LOCALHOST
-            } else {
-                Ipv4Addr::UNSPECIFIED
-            };
-            let socket = UdpSocket::bind((bind_ip, 0))?;
-            socket.set_nonblocking(true)?;
-            let mut client = Endpoint::new(Default::default(), None, socket, Arc::new(scope))?;
-            client.set_default_client_config(self.h3.clone());
+            let client = endpoint(*dest.address.ip(), &self.h3, scope)?;
             let r = quic::request(
                 &client,
                 dest.address.into(),

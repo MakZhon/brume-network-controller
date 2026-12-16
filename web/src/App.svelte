@@ -5,8 +5,9 @@
     LockKeyhole, RefreshCw, Server, Clock3, LoaderCircle, Activity,
   } from '@lucide/svelte'
   import { current, loadStatus, scenarios, type Scenario, type Snapshot } from './api'
-  import type { LiveFrame } from './monitoring/contract'
+  import { sitePollMs, type LiveFrame, type SiteFrame } from './monitoring/contract'
   import Live from './Live.svelte'
+  import Internet from './Internet.svelte'
   import { engineLabel, queueLabel, time } from './display'
   import Overview from './Overview.svelte'
   import System from './System.svelte'
@@ -22,13 +23,21 @@
   let tab = $state(0)
   let scenario = $state<Scenario>('running')
   let snapshot = $state<Snapshot>()
-  let live = $state<LiveFrame>()
+  let live = $state<LiveFrame | SiteFrame>()
   let loading = $state(false)
   let error = $state('')
 
-  async function refresh() {
-    if (loading) return
+  // A click can share a pending poll. Only the initial load and explicit
+  // actions should change the button, since disabling it also removes focus.
+  let inFlight = false
+  function refresh() {
     loading = true
+    void readSnapshot()
+  }
+
+  async function readSnapshot() {
+    if (inFlight) return
+    inFlight = true
     if (scenario !== snapshot?.scenario) snapshot = undefined
     try {
       const data = !snapshot && scenario === 'running' ? await current() : await loadStatus(scenario)
@@ -44,19 +53,30 @@
     } catch {
       error = 'Не удалось получить снимок. Проверьте локальный API на 127.0.0.1 и повторите запрос.'
     } finally {
+      inFlight = false
       loading = false
     }
   }
 
-  onMount(() => {
-    void refresh()
-    const timer = setInterval(() => { if (!snapshot) void refresh() }, 1500)
-    return () => clearInterval(timer)
+  onMount(refresh)
+
+  const pollMs = $derived(snapshot ? 0 : live?.source === 'internet' ? sitePollMs(live.data) : 1500)
+  $effect(() => {
+    if (!pollMs) return
+    function poll() {
+      if (!document.hidden) void readSnapshot()
+    }
+    const timer = setInterval(poll, pollMs)
+    document.addEventListener('visibilitychange', poll)
+    return () => {
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', poll)
+    }
   })
 </script>
 
 <svelte:head>
-  <title>Brume Network Controller{live ? live.source === 'lab' ? ' · Loopback' : ' · OpenWrt' : snapshot ? ' · MOCK' : ''}</title>
+  <title>Brume Network Controller{live?.source === 'internet' ? ' · Интернет' : live ? live.source === 'lab' ? ' · Loopback' : ' · OpenWrt' : snapshot ? ' · MOCK' : ''}</title>
 </svelte:head>
 
 <header>
@@ -71,6 +91,7 @@
       </svg>
       <span>Brume</span><span class="byline">Network Controller</span>
     </div>
+    {#if live?.source !== 'internet'}
     <nav aria-label="Разделы">
       {#each tabs as item, i}
         <button aria-current={tab === i ? 'page' : undefined} onclick={() => tab = i}>
@@ -78,9 +99,12 @@
         </button>
       {/each}
     </nav>
+    {/if}
     <div class="mode">
       <span class="lock"><LockKeyhole size={15} />Только чтение</span>
-      {#if live}
+      {#if live?.source === 'internet'}
+        <span class="mock">Linux / WSL · IPv4</span>
+      {:else if live}
         <span class="mock">{live.source === 'lab' ? 'Локальный стенд' : 'OpenWrt'}</span>
       {:else if !snapshot}
         <span>Подключение…</span>
@@ -102,7 +126,11 @@
 </header>
 
 <main class="container">
-  {#if live}
+  {#if live?.source === 'internet'}
+    {#key live.run_id}
+      <Internet frame={live} {error} {loading} {refresh}/>
+    {/key}
+  {:else if live}
     <Live frame={live} {tab} {error} {loading} {refresh}/>
   {:else if tab === 1 && snapshot}
     <Availability />

@@ -165,6 +165,70 @@ const observed = <T>(valid: Guard<T>) => {
   return (v: unknown): v is Value<typeof known> | Value<typeof unknown> => known(v) || unknown(v)
 }
 const bool = (v: unknown): v is boolean => typeof v === 'boolean'
+const attempt = shape({
+  requested: oneOf('h2,http/1.1', 'h3'), alpn: nullable(oneOf('http/1.1', 'h2', 'h3')),
+  version: nullable(oneOf('http/1.0', 'http/1.1', 'h2', 'h3')),
+  status: nullable((v): v is number => uint(v) && v >= 100 && v <= 999),
+  error: nullable(oneOf('tcp_connect', 'tcp_timeout', 'tls_timeout', 'quic_timeout', 'headers_timeout',
+    'body_timeout', 'wrong_name', 'untrusted', 'expired', 'alpn', 'tls_handshake', 'quic_handshake',
+    'udp', 'http', 'headers', 'version', 'body')),
+  tcp_ms: nullable(uint), tls_ms: nullable(uint), quic_ms: nullable(uint),
+  headers_ms: nullable(uint), total_ms: uint,
+  prefix_bytes: nullable((v): v is number => uint(v) && v <= 4096),
+})
+const pageResult = shape({
+  measured_at_ms: positive, finished_at_s: uint, dns_ms: uint,
+  dns_error: nullable(oneOf('dns_timeout', 'dns_error', 'resolver_unavailable', 'no_ipv4', 'non_public')),
+  address: nullable((v): v is string => text(v) && /^\d{1,3}(\.\d{1,3}){3}$/.test(v)
+    && v.split('.').every(part => Number(part) <= 255)),
+  tcp: nullable(attempt), h3: nullable(attempt),
+})
+const siteFrame = shape({
+  api_version: oneOf('v1'), source: oneOf('internet'), run_id: text,
+  data: shape({
+    snapshot_id: positive, at_s: uint, interval_s: positive, cycle: uint, running: bool,
+    ui_polls_per_minute: (v): v is number | undefined => v === undefined || (uint(v) && v <= 60),
+    sites: list(shape({ id: text, label: text, host: text, measurement: nullable(pageResult) })),
+  }),
+})
+export type SiteFrame = Value<typeof siteFrame>
+export type PageAttempt = Value<typeof attempt>
+// Older controllers omit the setting. Zero explicitly means manual refresh.
+export function sitePollMs(data: SiteFrame['data']): number {
+  const rate = data.ui_polls_per_minute ?? 12
+  return rate === 0 ? 0 : Math.round(60_000 / rate)
+}
+
+export function parseSites(input: unknown): SiteFrame {
+  requireValid(siteFrame(input))
+  const { sites, interval_s, at_s } = input.data
+  requireValid(sites.length > 0 && sites.length <= 12 && interval_s >= 60 && interval_s <= 3600
+    && new Set(sites.map(s => s.id)).size === sites.length)
+  for (const { measurement: m } of sites) {
+    if (!m) continue
+    requireValid(m.finished_at_s <= at_s && m.measured_at_ms <= 8640000000000000)
+    if (m.dns_error) {
+      requireValid(!m.address && !m.tcp && !m.h3)
+      continue
+    }
+    requireValid(m.address && m.tcp && m.h3 && m.tcp.requested === 'h2,http/1.1' && m.h3.requested === 'h3'
+      && m.h3.tcp_ms === null && m.h3.tls_ms === null && m.tcp.quic_ms === null
+      && m.tcp.alpn !== 'h3' && (!m.h3.alpn || m.h3.alpn === 'h3'))
+    for (const a of [m.tcp, m.h3]) {
+      requireValid((a.status === null) === (a.headers_ms === null)
+        && (a.headers_ms === null || a.headers_ms <= a.total_ms)
+        && (a.error === null) === (a.prefix_bytes !== null))
+      if (a.error === 'version') continue
+      requireValid((a.status === null) === (a.version === null) && (a.error || a.status))
+      if (a.version) requireValid(a.requested === 'h3'
+        ? a.version === 'h3' && a.alpn === 'h3' && a.quic_ms !== null
+        : a.version !== 'h3' && (a.version === 'h2') === (a.alpn === 'h2')
+          && a.tcp_ms !== null && a.tls_ms !== null)
+    }
+  }
+  return input
+}
+
 const memory = shape({ total_kib: positive, used_kib: uint })
 const device = shape({
   source: oneOf('linux', 'openwrt'), model: observed(text), os: observed(text),

@@ -1,5 +1,7 @@
 //! One writer for the monitor, incident history and both metric resolutions.
+mod internet;
 mod live;
+pub use internet::{Internet, Sites};
 pub mod metrics;
 pub use live::{Live, Mode};
 mod scenario;
@@ -70,7 +72,7 @@ pub struct Published {
     pub day: Grid,
 }
 
-pub type Snapshots = watch::Receiver<Arc<Published>>;
+pub type Snapshots<T = Published> = watch::Receiver<Arc<T>>;
 impl Published {
     pub fn source(&self) -> &'static str {
         self.live.as_ref().map_or("mock", |l| l.mode.source())

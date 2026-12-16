@@ -2,13 +2,16 @@
 export PATH := $(PATH):$(HOME)/.cargo/bin:$(HOME)/.local/node22/bin:$(HOME)/.local/bin
 CARGO_MANIFEST := --manifest-path controller/Cargo.toml
 
-.PHONY: dev lab brume test lint build web-build
+.PHONY: dev lab internet brume test lint build web-build
 
 dev: web-build
 	BNC_MODE=mock cargo run $(CARGO_MANIFEST) --locked --features dashboard
 
 lab: web-build
 	BNC_MODE=lab cargo run $(CARGO_MANIFEST) --locked --features dashboard,lab
+
+internet: web-build
+	BNC_MODE=internet cargo run $(CARGO_MANIFEST) --locked --features dashboard
 
 brume: web-build
 	CC_aarch64_unknown_linux_musl="$(CURDIR)/scripts/zig-cc" \

@@ -1,0 +1,155 @@
+<script lang="ts">
+  import { Clock3, Globe, RefreshCw } from '@lucide/svelte'
+  import { onMount } from 'svelte'
+  import type { PageAttempt, SiteFrame } from './monitoring/contract'
+  import { time } from './display'
+
+  let { frame, error, loading, refresh }: {
+    frame: SiteFrame; error: string; loading: boolean; refresh: () => void
+  } = $props()
+  const data = $derived(frame.data)
+  const polls = $derived(data.ui_polls_per_minute ?? 12)
+  let now = $state(performance.now())
+  let received = $state(performance.now())
+  let lastSnapshot = 0
+  // Keep the last reading ageing even if the API stops answering.
+  $effect(() => {
+    if (lastSnapshot !== data.snapshot_id) {
+      lastSnapshot = data.snapshot_id
+      received = performance.now()
+    }
+  })
+  onMount(() => {
+    const timer = setInterval(() => now = performance.now(), 1000)
+    return () => clearInterval(timer)
+  })
+  const age = (at: number) => data.at_s - at + Math.max(0, Math.floor((now - received) / 1000))
+  const duration = (v: number | null | undefined) => v == null ? '—' : `${v} мс`
+  const versions = { h2: 'HTTP/2', h3: 'HTTP/3', 'http/1.1': 'HTTP/1.1', 'http/1.0': 'HTTP/1.0' }
+  const dnsErrors = {
+    dns_timeout: 'Таймаут DNS', dns_error: 'Ошибка DNS', no_ipv4: 'Нет ответа с IPv4',
+    non_public: 'Нет публичного IPv4', resolver_unavailable: 'Системный резолвер недоступен',
+  }
+  const errors = {
+    tcp_connect: 'Не удалось подключиться по TCP', tcp_timeout: 'Таймаут TCP',
+    tls_timeout: 'Таймаут TLS', quic_timeout: 'Таймаут QUIC', headers_timeout: 'Таймаут заголовков',
+    body_timeout: 'Таймаут чтения тела', wrong_name: 'Имя сертификата не совпадает',
+    untrusted: 'Сертификат не доверен', expired: 'Сертификат просрочен',
+    alpn: 'Протокол не согласован', tls_handshake: 'Ошибка согласования TLS',
+    quic_handshake: 'Ошибка согласования QUIC/TLS', udp: 'Не удалось открыть UDP',
+    http: 'Ошибка протокола HTTP', headers: 'Не получены заголовки',
+    version: 'Неожиданная версия HTTP', body: 'Ошибка чтения тела',
+  } satisfies Record<NonNullable<PageAttempt['error']>, string>
+  function status(code: number) {
+    if (code >= 300 && code < 400) return `${code} · Перенаправление`
+    if (code === 403) return '403 · Доступ запрещён'
+    if (code === 429) return '429 · Лимит запросов'
+    return String(code)
+  }
+</script>
+
+<div class="title-row">
+  <h1>Интернет с этого компьютера</h1>
+  <div class="timestamp"><Clock3 size={15}/>{data.running && polls ? 'Идёт проверка' : 'Замеры каждые ' + data.interval_s + ' с'}</div>
+  <button class="refresh" onclick={refresh} disabled={loading} title="Перечитать снимок без запуска проверок">
+    <RefreshCw size={16} class={loading ? 'spin' : ''}/>Обновить
+  </button>
+</div>
+{#if error}<p class="notice error" role="alert">{error} Показан последний снимок.</p>{/if}
+
+<section class="card">
+  <div class="panel-top">
+    <h2><Globe/>HTTPS-страницы</h2>
+    <span class="timestamp">Linux / WSL · IPv4 · цикл №{data.cycle}</span>
+  </div>
+  <div class="table-wrap">
+    <table aria-label="Интернет с этого компьютера">
+      <thead>
+        <tr><th>Сайт и время замера</th><th>DNS</th><th>Попытка</th><th>Версия ответа</th>
+          <th>HTTP-статус</th><th>Результат GET</th><th>До заголовков</th><th>Время попытки</th></tr>
+      </thead>
+      {#each data.sites as site (site.id)}
+        {@const m = site.measurement}
+        {@const stale = !!m && age(m.finished_at_s) >= 2 * data.interval_s}
+        <tbody>
+          {#each ['tcp', 'h3'] as transport}
+            {@const tcp = transport === 'tcp'}
+            {@const a = tcp ? m?.tcp : m?.h3}
+            <tr>
+              {#if tcp}
+                <th scope="rowgroup" rowspan="2">
+                  <strong>{site.label}</strong><small>{site.host}</small>
+                  {#if m}
+                    <small title={new Date(m.measured_at_ms).toLocaleString('ru-RU')}>
+                      {time(m.measured_at_ms)} · {age(m.finished_at_s)} с назад
+                    </small>
+                    {#if stale || error}<span class="badge negative">Устарело</span>{/if}
+                  {:else}<small>Ожидание замера</small>{/if}
+                </th>
+                <td rowspan="2">
+                  {#if m}
+                    {#if m.dns_error}<span class="failure">{dnsErrors[m.dns_error]}</span>
+                    {:else}<strong>{m.address}</strong>{/if}
+                    <small>{duration(m.dns_ms)}</small>
+                  {:else}—{/if}
+                </td>
+              {/if}
+              <td>
+                {#if a}
+                  <details>
+                    <summary>{tcp ? 'HTTPS · TCP' : 'HTTP/3 · UDP'}</summary>
+                    <small>Запрос: {tcp ? 'h2, http/1.1' : 'h3'}</small>
+                    <small>ALPN: {a.alpn ?? '—'}</small>
+                    {#if tcp}
+                      <small>TCP: {duration(a.tcp_ms)}</small>
+                      <small>TLS: {duration(a.tls_ms)}</small>
+                    {:else}
+                      <small>QUIC с TLS: {duration(a.quic_ms)}</small>
+                    {/if}
+                    <small>Префикс: {a.prefix_bytes === null ? '—' : `${a.prefix_bytes} Б`}</small>
+                  </details>
+                {:else}{tcp ? 'HTTPS · TCP' : 'HTTP/3 · UDP'}{/if}
+              </td>
+              <td>{a?.version ? versions[a.version] : '—'}</td>
+              <td>{#if a?.status}
+                <span class="badge" class:positive={a.status >= 200 && a.status < 300 && !stale && !error}>
+                  {status(a.status)}
+                </span>
+              {:else}—{/if}</td>
+              <td class:failure={!!a?.error}>
+                {a ? a.error ? errors[a.error] : 'Ответ получен' : m ? 'Пропущено' : '—'}
+              </td>
+              <td>{duration(a?.headers_ms)}</td>
+              <td>{duration(a?.total_ms)}</td>
+            </tr>
+          {/each}
+        </tbody>
+      {/each}
+    </table>
+  </div>
+  <p class="hint">Обе попытки используют один IPv4. Нажмите на транспорт, чтобы увидеть этапы соединения.
+    Время попытки указано без DNS. Чтение завершается на первом блоке тела, в префиксе учитывается
+    до 4096 Б. Размеры блоков могут различаться. Для сравнения задержек смотрите «До заголовков».
+    Прочерк означает отсутствие данных.</p>
+</section>
+<p>Проверяется только ответ страницы. Он не подтверждает воспроизведение видео YouTube или работу
+  голосовых каналов Discord. Таймаут HTTP/3 сам по себе не объясняет причину задержки.</p>
+<footer><span>Только чтение · снимок №{data.snapshot_id}</span><span>{polls ? `Опрос API · ${polls} раз/мин` : 'Обновление вручную'}</span></footer>
+
+<style>
+  table { font-size: 13px; font-variant-numeric: tabular-nums }
+  td, th { padding: 14px 12px 14px 0 }
+  th[scope], td[rowspan], td.failure { white-space: normal; min-width: 115px; overflow-wrap: anywhere }
+  th[scope] { min-width: 156px }
+  th[scope] strong { font-size: 15px }
+  td strong { color: #333a51 }
+  small { display: block; color: var(--muted); font-size: 12px; font-weight: 450; margin-top: 5px }
+  summary { color: #5740ce; cursor: pointer; font-weight: 550 }
+  .failure { color: #a23a36 }
+  .badge { width: fit-content }
+  .hint { margin-bottom: 0; border-top: 0 }
+  @media (max-width: 700px) {
+    h1 { font-size: 21px }
+    .panel-top { flex-wrap: wrap }
+  }
+</style>

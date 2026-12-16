@@ -1,7 +1,7 @@
 mod monitoring;
 
 use crate::{
-    collector::{Collector, Scenario as CollectionScenario, Snapshots},
+    collector::{Collector, Scenario as CollectionScenario, Sites, Snapshots},
     domain::{Engine, Firewall, InspectError, Observation, System},
     engines::EngineInspector,
     platform::{Inspector, PlatformInspector, Scenario},
@@ -29,9 +29,6 @@ struct AppState {
 }
 
 impl AppState {
-    fn source(&self) -> &'static str {
-        self.snapshots.borrow().source()
-    }
     fn snapshot_id(&self) -> u64 {
         self.snapshots.borrow().snapshot_id
     }
@@ -58,27 +55,78 @@ pub fn with_snapshots(snapshots: Snapshots) -> Router {
             .route("/api/v1/system", get(system))
     };
     let app = app
-        .route("/healthz", get(health))
         .route("/api/v1/health", get(monitoring::health))
         .route("/api/v1/checks", get(monitoring::checks))
         .route("/api/v1/incidents", get(monitoring::incidents))
-        .route("/api/v1/metrics", get(monitoring::metrics));
+        .route("/api/v1/metrics", get(monitoring::metrics))
+        .with_state(AppState {
+            history: Arc::new(History::default()),
+            snapshots: snapshots.clone(),
+            run_id: run_id(),
+        });
+    common(app, Feed::Monitor(snapshots))
+}
+
+fn run_id() -> Arc<str> {
+    // Correlation only. The publication counter restarts at 1 on startup.
+    format!("{:016x}", RandomState::new().hash_one(())).into()
+}
+
+pub fn internet(snapshots: Snapshots<Sites>) -> Router {
+    let app = Router::new()
+        .route("/api/v1/status", get(site_status))
+        .with_state((snapshots.clone(), run_id()));
+    common(app, Feed::Internet(snapshots))
+}
+
+async fn site_status(
+    State((rx, run)): State<(Snapshots<Sites>, Arc<str>)>,
+    uri: axum::http::Uri,
+) -> Result<Response, ApiError> {
+    let view = Arc::clone(&rx.borrow());
+    if uri.query().is_some() {
+        return Err(ApiError::Query(view.snapshot_id, "internet"));
+    }
+    let body = serde_json::json!({
+        "api_version":"v1", "source":"internet", "run_id":run, "data":view
+    });
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(body)).into_response())
+}
+
+#[derive(Clone)]
+enum Feed {
+    Monitor(Snapshots),
+    Internet(Snapshots<Sites>),
+}
+
+impl Feed {
+    fn source(&self) -> &'static str {
+        match self {
+            Self::Monitor(rx) => rx.borrow().source(),
+            Self::Internet(_) => "internet",
+        }
+    }
+    fn snapshot_id(&self) -> u64 {
+        match self {
+            Self::Monitor(rx) => rx.borrow().snapshot_id,
+            Self::Internet(rx) => rx.borrow().snapshot_id,
+        }
+    }
+}
+
+fn common(app: Router<Feed>, feed: Feed) -> Router {
+    let app = app.route("/healthz", get(health));
     #[cfg(feature = "dashboard")]
     let app = app
         .route("/", get(asset))
         .route("/assets/{file}", get(asset));
-    app.fallback(|State(state): State<AppState>| async move {
+    app.fallback(|State(state): State<Feed>| async move {
         ApiError::NotFound(state.snapshot_id(), state.source())
     })
-    .method_not_allowed_fallback(|State(state): State<AppState>| async move {
+    .method_not_allowed_fallback(|State(state): State<Feed>| async move {
         ApiError::Method(state.snapshot_id(), state.source())
     })
-    .with_state(AppState {
-        history: Arc::new(History::default()),
-        snapshots,
-        // Correlation only. The publication counter restarts at 1 on startup.
-        run_id: format!("{:016x}", RandomState::new().hash_one(())).into(),
-    })
+    .with_state(feed)
 }
 
 fn timestamp() -> u64 {
@@ -275,7 +323,7 @@ async fn firewall(State(state): State<AppState>, params: Params) -> Result<Respo
     ))
 }
 
-async fn health(State(state): State<AppState>) -> impl IntoResponse {
+async fn health(State(state): State<Feed>) -> impl IntoResponse {
     Json(serde_json::json!({
         "api_version": "v1", "source": state.source(), "timestamp": timestamp(), "status": "ok",
         "snapshot_id": state.snapshot_id()
@@ -283,7 +331,7 @@ async fn health(State(state): State<AppState>) -> impl IntoResponse {
 }
 
 #[cfg(feature = "dashboard")]
-async fn asset(State(state): State<AppState>, uri: axum::http::Uri) -> Result<Response, ApiError> {
+async fn asset(State(state): State<Feed>, uri: axum::http::Uri) -> Result<Response, ApiError> {
     use include_dir::{Dir, include_dir};
     static WEB: Dir = include_dir!("$CARGO_MANIFEST_DIR/../web/dist");
     let path = match uri.path() {

@@ -1,6 +1,6 @@
 use brume_controller::{
     api,
-    collector::{Collector, Mode, Scenario},
+    collector::{Collector, Internet, Mode, Scenario},
     health::ModelError,
 };
 use std::{
@@ -15,8 +15,10 @@ const HTTP_DRAIN: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Error)]
 enum StartupError {
-    #[error("Expected BNC_MODE=mock, openwrt or lab (requires feature lab)")]
+    #[error("Expected BNC_MODE=mock, internet, openwrt or lab (requires feature lab)")]
     Mode,
+    #[error("Internet mode (examples/internet.json, system CA): {0}")]
+    Internet(&'static str),
     #[error("BNC_LISTEN must be 127.0.0.1:<port>")]
     Bind,
     #[error("Server error: {0}")]
@@ -34,7 +36,8 @@ enum StartupError {
 }
 
 fn listen_address(mode: &str, address: &str) -> Result<SocketAddrV4, StartupError> {
-    if !matches!(mode, "mock" | "openwrt") && !(cfg!(feature = "lab") && mode == "lab") {
+    if !matches!(mode, "mock" | "openwrt" | "internet") && !(cfg!(feature = "lab") && mode == "lab")
+    {
         return Err(StartupError::Mode);
     }
     let addr: SocketAddrV4 = address.parse().map_err(|_| StartupError::Bind)?;
@@ -58,20 +61,23 @@ async fn serve() -> Result<(), StartupError> {
     let address = env::var_os("BNC_LISTEN").unwrap_or_else(|| "127.0.0.1:8787".into());
     let addr = listen_address(&mode.to_string_lossy(), &address.to_string_lossy())?;
     let listener = TcpListener::bind(addr).await?;
-    let collector = match mode.to_str() {
+    let (app, collector) = match mode.to_str() {
+        Some("internet") => {
+            let sites = Internet::load().await.map_err(StartupError::Internet)?;
+            (api::internet(sites.subscribe()), Worker::Sites(sites))
+        }
         Some("mock") => {
             let name = env::var_os("BNC_SCENARIO").unwrap_or_else(|| "demo".into());
-            Collector::new(
+            monitor(Collector::new(
                 Scenario::try_from(name.to_string_lossy().as_ref())
                     .map_err(|_| StartupError::Scenario)?,
-            )?
+            )?)
         }
-        Some("openwrt") => Collector::live(Mode::Openwrt).await?,
+        Some("openwrt") => monitor(Collector::live(Mode::Openwrt).await?),
         #[cfg(feature = "lab")]
-        Some("lab") => Collector::live(Mode::Lab).await?,
+        Some("lab") => monitor(Collector::live(Mode::Lab).await?),
         _ => return Err(StartupError::Mode),
     };
-    let app = api::with_snapshots(collector.subscribe());
     tracing::info!(?mode, "Read-only controller at http://{addr}");
     let (started, draining) = oneshot::channel();
     let server = axum::serve(listener, app).with_graceful_shutdown(async move {
@@ -81,13 +87,33 @@ async fn serve() -> Result<(), StartupError> {
     supervise(collector, server.into_future(), draining).await
 }
 
+enum Worker {
+    Monitor(Box<Collector>),
+    Sites(Internet),
+}
+
+fn monitor(collector: Collector) -> (axum::Router, Worker) {
+    (
+        api::with_snapshots(collector.subscribe()),
+        Worker::Monitor(Box::new(collector)),
+    )
+}
+
 async fn supervise(
-    collector: Collector,
+    collector: Worker,
     server: impl Future<Output = std::io::Result<()>>,
     draining: oneshot::Receiver<()>,
 ) -> Result<(), StartupError> {
     let (stop, shutdown) = oneshot::channel();
-    let mut worker = tokio::spawn(collector.run(shutdown));
+    let mut worker = tokio::spawn(async move {
+        match collector {
+            Worker::Monitor(monitor) => monitor.run(shutdown).await,
+            Worker::Sites(sites) => {
+                sites.run(shutdown).await;
+                Ok(())
+            }
+        }
+    });
     tokio::pin!(server);
     let result = tokio::select! {
         result = &mut server => Some(result),
@@ -146,7 +172,11 @@ mod tests {
             std::future::pending().await
         };
         let begin = time::Instant::now();
-        let job = tokio::spawn(supervise(collector, server, draining));
+        let job = tokio::spawn(supervise(
+            Worker::Monitor(Box::new(collector)),
+            server,
+            draining,
+        ));
         assert!(snapshots.changed().await.is_err());
         assert!(!job.is_finished());
         job.await.unwrap().unwrap();
@@ -163,7 +193,9 @@ mod tests {
         };
         let begin = time::Instant::now();
         let collector = Collector::new(Scenario::Demo).unwrap();
-        supervise(collector, server, draining).await.unwrap();
+        supervise(Worker::Monitor(Box::new(collector)), server, draining)
+            .await
+            .unwrap();
         assert_eq!(begin.elapsed(), Duration::from_secs(1));
     }
 
@@ -173,7 +205,7 @@ mod tests {
         let collector = Collector::new(Scenario::Demo).unwrap();
         let mut snapshots = collector.subscribe();
         let result = supervise(
-            collector,
+            Worker::Monitor(Box::new(collector)),
             async { Err(std::io::Error::other("test")) },
             draining,
         )
@@ -198,7 +230,7 @@ mod tests {
             "127.0.0.2:8787",
             "127.0.0.1:0",
         ] {
-            for mode in ["mock", "lab", "openwrt"] {
+            for mode in ["mock", "lab", "openwrt", "internet"] {
                 assert!(listen_address(mode, addr).is_err());
             }
         }

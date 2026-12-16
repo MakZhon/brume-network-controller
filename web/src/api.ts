@@ -1,4 +1,4 @@
-import { parseLive, type LiveFrame } from './monitoring/contract.ts'
+import { parseLive, parseSites, type LiveFrame, type SiteFrame } from './monitoring/contract.ts'
 
 export type Observation<T> =
   | { state: 'known'; value: T }
@@ -149,7 +149,8 @@ export async function loadStatus(scenario: Scenario): Promise<Snapshot> {
   return mock(await request(`/api/v1/status?scenario=${scenario}`), scenario)
 }
 
-export async function current(): Promise<LiveFrame | Snapshot> {
+export async function current(): Promise<LiveFrame | SiteFrame | Snapshot> {
   const data = await request('/api/v1/status')
+  if (data?.source === 'internet') return parseSites(data)
   return data?.source === 'mock' ? mock(data, 'running') : parseLive(data)
 }

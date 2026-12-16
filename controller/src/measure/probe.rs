@@ -135,7 +135,7 @@ fn stream_problem(error: &(dyn Error + 'static), fallback: Problem) -> Problem {
     fallback
 }
 
-fn tls_problem(error: std::io::Error) -> Problem {
+pub(super) fn tls_problem(error: std::io::Error) -> Problem {
     use CertificateError::*;
     use std::io::ErrorKind::{BrokenPipe, ConnectionAborted, ConnectionReset, UnexpectedEof};
     match error.get_ref().and_then(|e| e.downcast_ref::<TlsError>()) {
@@ -521,40 +521,11 @@ async fn http(
     progress.phase = Phase::HttpSetup;
     let header_start = Instant::now();
     let first_by = budget.first_by(header_start);
-    let io = TokioIo::new(stream);
     // Both driver setup and the response share one absolute header deadline.
-    let setup = async {
-        if progress.requested == Version::HTTP_2 {
-            let (mut sender, connection) = http2::Builder::new(exec)
-                .max_header_list_size(16 * 1024)
-                .handshake(io)
-                .await?;
-            let request = Request::get(format!("https://{host}{}", target.path()))
-                .version(Version::HTTP_2)
-                .body(Body::empty())
-                .unwrap();
-            Ok::<_, hyper::Error>((
-                Either::Left(sender.send_request(request)),
-                Either::Left(connection),
-            ))
-        } else {
-            let (mut sender, connection) = http1::Builder::new()
-                .max_buf_size(16 * 1024)
-                .handshake(io)
-                .await?;
-            let request = Request::get(target.path())
-                .header(HOST, host)
-                .body(Body::empty())
-                .unwrap();
-            Ok((
-                Either::Right(sender.send_request(request)),
-                Either::Right(connection),
-            ))
-        }
-    };
+    let setup = http_setup(stream, &host, target.path(), progress.requested, exec);
     let ready = budget.before(first_by, Problem::FirstResponse, setup).await;
     progress.headers = Some(header_start.elapsed());
-    let (sent, connection) = ready?.map_err(|_| Problem::Http)?;
+    let (sent, connection) = ready??;
     progress.phase = Phase::Headers;
     let receive = async {
         let response = budget.before(first_by, Problem::FirstResponse, sent).await;
@@ -576,6 +547,53 @@ async fn http(
     tokio::select! {
         result = &mut receive => result,
         _ = connection => receive.await,
+    }
+}
+
+// Shared one-shot GET. Each caller drives the connection under its own deadline
+// and decides how much of the response to consume.
+pub(super) async fn http_setup(
+    stream: impl AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    host: &str,
+    path: &str,
+    version: Version,
+    exec: driver::Scoped,
+) -> Result<
+    (
+        impl Future<Output = hyper::Result<hyper::Response<hyper::body::Incoming>>>,
+        impl Future<Output = hyper::Result<()>>,
+    ),
+    Problem,
+> {
+    let io = TokioIo::new(stream);
+    if version == Version::HTTP_2 {
+        let (mut sender, connection) = http2::Builder::new(exec)
+            .max_header_list_size(16 * 1024)
+            .handshake(io)
+            .await
+            .map_err(|_| Problem::Http)?;
+        let request = Request::get(format!("https://{host}{path}"))
+            .version(version)
+            .body(Body::empty())
+            .map_err(|_| Problem::Http)?;
+        Ok((
+            Either::Left(sender.send_request(request)),
+            Either::Left(connection),
+        ))
+    } else {
+        let (mut sender, connection) = http1::Builder::new()
+            .max_buf_size(16 * 1024)
+            .handshake(io)
+            .await
+            .map_err(|_| Problem::Http)?;
+        let request = Request::get(path)
+            .header(HOST, host)
+            .body(Body::empty())
+            .map_err(|_| Problem::Http)?;
+        Ok((
+            Either::Right(sender.send_request(request)),
+            Either::Right(connection),
+        ))
     }
 }
 

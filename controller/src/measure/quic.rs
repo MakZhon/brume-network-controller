@@ -168,7 +168,7 @@ pub fn handshake(conn: &Connection) -> Box<HandshakeData> {
         .unwrap()
 }
 
-fn handshake_problem(error: ConnectionError) -> Problem {
+pub(super) fn handshake_problem(error: ConnectionError) -> Problem {
     match error {
         ConnectionError::TransportError(e) => Problem::LocalQuicHandshake(e.code.into()),
         ConnectionError::ConnectionClosed(e) => Problem::PeerQuicHandshake(e.error_code.into()),

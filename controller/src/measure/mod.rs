@@ -9,6 +9,7 @@ mod profile;
 mod quic;
 #[cfg(any(test, feature = "lab"))]
 mod server;
+pub(crate) mod sites;
 mod tls;
 
 use crate::health::{

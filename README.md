@@ -1,5 +1,11 @@
 # Brume Network Controller (BNC)
 
+**M2D.4 — `make internet` → http://127.0.0.1:8787/**. Из WSL раз в минуту
+проверяются страницы Google, YouTube и Discord. В таблице — DNS, независимые
+запросы по TCP и HTTP/3, версии ответов, коды и задержки. Список сайтов:
+[`examples/internet.json`](examples/internet.json). Добавьте строку в `sites` и
+перезапустите процесс. [Настройка и ограничения](docs/M2D_4.md).
+
 **M2D.3 — `make lab` → http://127.0.0.1:8787/**. Реальный файл на Loopback:
 HTTP/3, таймаут, резервная загрузка по HTTP/2 и восстановление за ~32 с.
 `make dev` — прежние сценарии MOCK. `make brume` — отдельная ARM64-сборка со встроенным UI.
@@ -44,7 +50,7 @@ cargo run --locked --manifest-path controller/Cargo.toml
 npm --prefix web run dev
 ```
 
-`BNC_MODE` принимает `mock` (по умолчанию), `lab` (с feature `lab`) и `openwrt`.
+`BNC_MODE` принимает `mock` (по умолчанию), `internet`, `lab` (с feature `lab`) и `openwrt`.
 Во всех режимах допустим только `BNC_LISTEN=127.0.0.1:<порт>` (по умолчанию `8787`).
 Для отдельного Vite используйте стандартный порт API. `examples/config.example.yaml` — эскиз, YAML не загружается.
 
