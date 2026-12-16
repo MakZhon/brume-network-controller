@@ -1,4 +1,5 @@
 use super::{
+    attempt::{Attempt, Limits, Stop},
     driver,
     probe::{
         self, Budget, FIRST, HANDSHAKE, IDLE, MEDIA_SIZE, Phase, Problem, Progress, Reading, Target,
@@ -18,7 +19,7 @@ use std::{future::pending, net::UdpSocket};
 use tokio::{sync::oneshot, time::timeout};
 
 #[derive(Clone, Copy, Debug)]
-enum Fixture {
+pub(super) enum Fixture {
     Reply(Mode),
     EarlyHints(Mode),
     Length(&'static str),
@@ -165,42 +166,59 @@ async fn serve(
 }
 
 async fn attempt(case: Case, target: Target, fixture: Fixture) -> Option<Reading> {
+    let limits = Limits {
+        cancel_on_prefix: matches!(fixture, Cancel),
+        ..Limits::default()
+    };
+    match exchange(case, target, fixture, limits).await.1 {
+        Attempt::Finished(r) => Some(r),
+        Attempt::Interrupted {
+            reason: Stop::Cancelled,
+            ..
+        } => None,
+        other => panic!("unexpected interruption: {other:?}"),
+    }
+}
+
+pub(super) async fn exchange(
+    case: Case,
+    target: Target,
+    fixture: Fixture,
+    limits: Limits,
+) -> (u16, Attempt) {
     let run = driver::run(async |scope| {
         let window = matches!(fixture, StopRequest).then_some(8);
         let pair = Pair::bind(case, scope, window);
         let bound = pair.server.local_addr().unwrap();
         let (signal, validated) = oneshot::channel();
-        let (cancel, received) = oneshot::channel();
         let mut calls = 0;
         let report = {
-            let client = async {
-                if matches!(fixture, Cancel) {
-                    tokio::select! {
-                        result = Box::pin(pair.read(bound, target, cancel)) => panic!("finished before cancellation: {result:?}"),
-                        signal = received => signal.unwrap(),
-                    }
-                    return None;
-                }
-                Some(
-                    Box::pin(pair.read(bound, target, signal))
-                        .await
-                        .expect("owned address"),
-                )
-            };
+            let mut client = Box::pin(pair.read(bound, target, signal, limits));
             let peer = Box::pin(serve(&pair, target, fixture, validated, &mut calls));
-            tokio::pin!(client);
             tokio::select! {
                 result = &mut client => result,
                 () = peer => client.await,
             }
+            .expect("owned address")
         };
-        assert_eq!(pair.client.stats().outgoing_handshakes, 1);
+        let handshakes = pair.client.stats().outgoing_handshakes;
         pair.close().await;
-        assert_eq!(
-            calls,
-            usize::from(case == Case::Trusted && !matches!(fixture, Silent | StopRequest))
-        );
-        (report, pair.sockets)
+        if matches!(
+            &report,
+            Attempt::Interrupted {
+                reason: Stop::BudgetExpired,
+                ..
+            }
+        ) {
+            assert!(handshakes <= 1 && calls <= 1);
+        } else {
+            assert_eq!(handshakes, 1);
+            assert_eq!(
+                calls,
+                usize::from(case == Case::Trusted && !matches!(fixture, Silent | StopRequest))
+            );
+        }
+        ((bound.port(), report), pair.sockets)
     });
     let (report, sockets) = timeout(WATCHDOG, Box::pin(run)).await.expect("H3 watchdog");
     assert!(
@@ -390,7 +408,11 @@ async fn wrong_port_and_redirect_send_nothing_to_trap() {
         driver::run(async |scope| {
             let pair = Pair::bind(Case::Trusted, scope, None);
             let (signal, _) = oneshot::channel();
-            assert!(pair.read(other, Target::Media, signal).await.is_none());
+            assert!(
+                pair.read(other, Target::Media, signal, Limits::default())
+                    .await
+                    .is_none()
+            );
             assert_eq!(pair.client.stats().outgoing_handshakes, 0);
             pair.close().await;
         }),
@@ -489,7 +511,6 @@ async fn deadlines_cover_connect_headers_first_idle_and_slow_body() {
         ),
         (EmptyNoFin, Phase::FirstBody, Problem::FirstBody, Some(200)),
         (Reply(Mode::Stall), Phase::Body, Problem::Idle, Some(200)),
-        (Reply(Mode::Slow), Phase::Body, Problem::Deadline, Some(200)),
     ] {
         let r = media(fixture).await;
         assert_eq!(r.result, Err(reason));
@@ -503,9 +524,85 @@ async fn deadlines_cover_connect_headers_first_idle_and_slow_body() {
         assert_eq!(r.measurement().unwrap().outcome, Outcome::Fail(failure));
         match reason {
             Problem::Idle => assert_eq!(r.bytes(), BLOCK),
-            Problem::Deadline => assert!((BLOCK + 1..MEDIA_SIZE).contains(&r.bytes())),
             _ => assert_eq!(r.bytes(), 0),
         }
+    }
+
+    // A real producer scheduled every 50 ms can miss an entire idle window.
+    // The last nonempty read determines which clock must expire first.
+    let slow = media(Reply(Mode::Slow)).await;
+    check_slow_body(&slow);
+}
+
+fn check_slow_body(r: &Reading) {
+    assert_eq!(r.progress.phase, Phase::Body);
+    assert_eq!(r.progress.code, Some(200));
+    assert!((1..MEDIA_SIZE).contains(&r.bytes()));
+    let last = r.progress.last_data.expect("nonempty body");
+    assert!(r.progress.first.unwrap() <= last);
+    let idle_by = last + IDLE;
+    let (due, problem, failure) = if idle_by < quic::TOTAL {
+        (idle_by, Problem::Idle, Failure::Stall)
+    } else {
+        assert!(r.bytes() > BLOCK);
+        (quic::TOTAL, Problem::Deadline, Failure::Timeout)
+    };
+    assert!(r.elapsed >= due);
+    assert_eq!(r.result, Err(problem));
+    assert_eq!(r.measurement().unwrap().outcome, Outcome::Fail(failure));
+}
+
+#[tokio::test(start_paused = true)]
+async fn slow_h3_body_uses_the_earlier_clock_even_with_buffered_data() {
+    use futures_util::{FutureExt, stream};
+    use tokio::time::{Duration, advance};
+
+    // Last block at 1000, 1050 or 1200 ms. Idle expires at 1250,
+    // 1300 or 1450 ms. The total deadline wins a tie at 1300 ms.
+    for (last_ms, expected_ms, expected) in [
+        (1000, 1250, Problem::Idle),
+        (1050, 1300, Problem::Deadline),
+        (1200, 1300, Problem::Deadline),
+    ] {
+        let budget = Budget::phased(quic::TOTAL);
+        let mut p = Progress::new(Version::HTTP_3);
+        p.http_version = Some(Version::HTTP_3);
+        p.code = Some(200);
+        let (tx, mut rx) = tokio::sync::mpsc::channel(1);
+        let chunks = stream::poll_fn(move |cx| rx.poll_recv(cx));
+        let (signal, _) = oneshot::channel();
+        let result = {
+            let mut read = std::pin::pin!(probe::consume(
+                chunks,
+                Target::Media,
+                budget,
+                &mut p,
+                signal,
+                BLOCK
+            ));
+            for (i, ms) in [0, 200, 400, 600, 800, 1000, last_ms]
+                .into_iter()
+                .enumerate()
+            {
+                advance(Duration::from_millis(ms) - budget.start.elapsed()).await;
+                let data = (i * BLOCK..(i + 1) * BLOCK).map(probe::reference).collect();
+                tx.try_send(Ok(data)).unwrap();
+                assert!(read.as_mut().now_or_never().is_none());
+            }
+            advance(Duration::from_millis(expected_ms - last_ms)).await;
+            tx.try_send(Ok(Bytes::from(vec![probe::reference(7 * BLOCK)])))
+                .unwrap();
+            drop(tx);
+            read.await
+        };
+        let report = budget.finish(Target::Media, p, result);
+        assert_eq!(report.result, Err(expected));
+        assert_eq!(
+            report.progress.last_data,
+            Some(Duration::from_millis(last_ms))
+        );
+        assert_eq!(report.bytes(), 7 * BLOCK);
+        check_slow_body(&report);
     }
 }
 
@@ -604,17 +701,7 @@ async fn ready_at_phase_or_total_deadline_never_passes() {
 }
 
 async fn cycle(listener: &tokio::net::TcpListener, seq: u64, video: Reading) -> Cycle {
-    let control = async |target| {
-        server::get_reading(listener, target, Mode::Normal)
-            .await
-            .measurement()
-            .unwrap()
-    };
-    let controls = [
-        control(Target::ControlA).await,
-        control(Target::ControlB).await,
-    ];
-    let mut cycle = super::local_cycle(seq, controls);
+    let mut cycle = super::controlled_cycle(listener, seq, Mode::Normal).await;
     for (check, report) in [
         (
             CheckId::WebQuic,

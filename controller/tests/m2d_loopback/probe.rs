@@ -1,5 +1,8 @@
 //! One request on a test-owned socket. No URL resolver or connection pool.
-use super::{driver, tls};
+use super::{
+    attempt::{Attempt, Limits},
+    driver, tls,
+};
 use axum::{
     body::{Body, Bytes},
     http::{Request, StatusCode, Version, header::HOST},
@@ -176,6 +179,7 @@ pub struct Progress {
     pub http_version: Option<Version>,
     pub code: Option<u16>,
     pub first: Option<Duration>,
+    pub last_data: Option<Duration>,
     bytes: usize,
 }
 
@@ -366,25 +370,49 @@ pub async fn read_scoped(
     first_block: oneshot::Sender<()>,
     exec: driver::Scoped,
 ) -> Option<Reading> {
+    match read_limited(
+        listener,
+        requested,
+        target,
+        transport,
+        first_block,
+        exec,
+        Limits::default(),
+    )
+    .await?
+    {
+        Attempt::Finished(reading) => Some(reading),
+        Attempt::Interrupted { .. } => unreachable!("no external limit"),
+    }
+}
+
+pub(super) async fn read_limited(
+    listener: &TcpListener,
+    requested: SocketAddr,
+    target: Target,
+    transport: Transport<'_>,
+    first_block: oneshot::Sender<()>,
+    exec: driver::Scoped,
+    limits: Limits,
+) -> Option<Attempt> {
     let bound = listener.local_addr().unwrap();
     if requested != bound || bound.ip() != Ipv4Addr::LOCALHOST {
         return None;
     }
     let budget = Budget::new(transport);
-    let mut progress = Progress::new(transport.http().version());
-    let exchange = exchange(
-        bound,
-        target,
-        transport,
-        budget,
-        &mut progress,
-        first_block,
-        exec,
-    );
-    let result = timeout_at(budget.total_by, exchange)
-        .await
-        .unwrap_or(Err(Problem::Deadline));
-    Some(budget.finish(target, progress, result))
+    Some(
+        limits
+            .observe(
+                budget,
+                target,
+                transport.http().version(),
+                first_block,
+                async |progress, signal| {
+                    exchange(bound, target, transport, budget, progress, signal, exec).await
+                },
+            )
+            .await,
+    )
 }
 
 async fn exchange(
@@ -573,7 +601,9 @@ pub async fn consume(
             progress.phase = Phase::Body;
             progress.first = Some(budget.start.elapsed());
         }
-        next_by = Instant::now() + IDLE;
+        let received_at = Instant::now();
+        progress.last_data = Some(received_at - budget.start);
+        next_by = received_at + IDLE;
         let offset = progress.bytes;
         progress.bytes += data.len();
         if progress.bytes > limit {

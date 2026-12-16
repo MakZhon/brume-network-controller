@@ -1,5 +1,6 @@
 //! A single exchange at a time; the test owns both ends.
 use super::{
+    attempt::{Attempt, Limits},
     driver,
     probe::{self, MEDIA_SIZE, Reading, Target, Transport},
     tls,
@@ -181,6 +182,18 @@ pub async fn serve(
     transport: Transport<'_>,
     release: oneshot::Receiver<()>,
 ) -> usize {
+    driver::run(async |exec| serve_scoped(listener, mode, transport, release, exec, None).await)
+        .await
+}
+
+async fn serve_scoped(
+    listener: &TcpListener,
+    mode: Mode,
+    transport: Transport<'_>,
+    release: oneshot::Receiver<()>,
+    exec: driver::Scoped,
+    expected: Option<Target>,
+) -> usize {
     let calls = Arc::new(AtomicUsize::new(0));
     let bound = listener.local_addr().unwrap();
     let http = transport.http();
@@ -201,6 +214,9 @@ pub async fn serve(
         router = router.route(
             target.path(),
             get(move |request: Request<Body>| {
+                if let Some(expected) = expected {
+                    assert_eq!(target, expected);
+                }
                 calls.fetch_add(1, Ordering::Relaxed);
                 match http {
                     tls::Http::H1 => assert_eq!(request.headers()[HOST], host),
@@ -239,7 +255,7 @@ pub async fn serve(
                         {
                             interrupt_h2(&mut stream, &host, release, mode, &calls).await;
                         }
-                        tls::Http::H2 => driver::run(async |exec| {
+                        tls::Http::H2 => {
                             let connection = http2::Builder::new(exec).serve_connection(
                                 TokioIo::new(&mut stream),
                                 TowerToHyperService::new(router),
@@ -249,8 +265,7 @@ pub async fn serve(
                                 signal = release => signal.expect("test must release the server"),
                                 result = connection => result.expect("serve HTTP/2"),
                             }
-                        })
-                        .await,
+                        }
                     }
                 }
             }
@@ -286,6 +301,36 @@ pub async fn get_reading(listener: &TcpListener, target: Target, mode: Mode) -> 
     via(listener, target, mode, Transport::PlainTcp).await
 }
 
+// Release the peer before waiting for scoped I/O tasks. Otherwise Hyper
+// can see the client's socket close while the peer still serves the body.
+async fn read_releasing_peer<T>(
+    release: oneshot::Sender<()>,
+    read: impl AsyncFnOnce(driver::Scoped) -> T,
+) -> T {
+    driver::run(async |scope| {
+        let result = read(scope).await;
+        let _ = release.send(());
+        result
+    })
+    .await
+}
+
+#[tokio::test]
+async fn release_reaches_peer_before_driver_cleanup_finishes() {
+    use futures_util::FutureExt;
+    let (release, mut stop) = oneshot::channel();
+    let (hold, mut held) = oneshot::channel();
+    // Keep a registration handle alive. Cleanup cannot finish until it drops.
+    let mut op = std::pin::pin!(read_releasing_peer(release, async |scope| {
+        hold.send(scope).unwrap();
+    }));
+    assert!(op.as_mut().now_or_never().is_none());
+    let scope = held.try_recv().unwrap();
+    stop.try_recv().expect("stop must precede driver cleanup");
+    drop(scope);
+    timeout(WATCHDOG, op).await.unwrap();
+}
+
 pub async fn via(
     listener: &TcpListener,
     target: Target,
@@ -296,23 +341,23 @@ pub async fn via(
     let (first_tx, mut first_rx) = oneshot::channel();
     // Keep the large Hyper/TLS state machines out of the enclosing cycle's
     // stack frame, especially in unoptimized test builds. No task is spawned.
-    let read = Box::pin(probe::read(listener, bound, target, transport, first_tx));
     let peer = |release| Box::pin(serve(listener, mode, transport, release));
     let exchange = async {
         // Interrupt only after the client observes the first nonempty DATA.
         if matches!(mode, Mode::Cut | Mode::ResetStream | Mode::TcpReset) {
+            let read = Box::pin(probe::read(listener, bound, target, transport, first_tx));
             tokio::join!(read, peer(first_rx))
         } else {
             let (release_tx, release_rx) = oneshot::channel();
-            let client = async {
-                let report = read.await;
+            let client = read_releasing_peer(release_tx, async |exec| {
+                let report =
+                    probe::read_scoped(listener, bound, target, transport, first_tx, exec).await;
                 if mode == Mode::Stall {
                     first_rx.try_recv().expect("reader actually received data");
                 }
-                let _ = release_tx.send(());
                 report
-            };
-            tokio::join!(client, peer(release_rx))
+            });
+            tokio::join!(Box::pin(client), peer(release_rx))
         }
     };
     let (report, calls) = timeout(WATCHDOG, exchange)
@@ -324,4 +369,63 @@ pub async fn via(
     // (even NoHeaders, where waiting for the response times out).
     assert_eq!(calls, usize::from(report.progress.headers.is_some()));
     report
+}
+
+// The outer budget can expire even before accept. Keep both task scopes
+// outside the race, including the peer's Hyper handlers.
+pub(super) async fn h2_attempt(
+    listener: &TcpListener,
+    target: Target,
+    mode: Mode,
+    lab: &tls::Lab,
+    limits: Limits,
+) -> Attempt {
+    assert_eq!(lab.http, tls::Http::H2);
+    let transport = Transport::TlsTcp(lab);
+    let bound = listener.local_addr().unwrap();
+    let (prefix, received) = oneshot::channel();
+    let (release, stop) = oneshot::channel();
+    let reset_after_prefix = matches!(mode, Mode::ResetStream | Mode::TcpReset);
+    let stop = if reset_after_prefix {
+        assert_eq!(target, Target::Media);
+        received
+    } else {
+        stop
+    };
+    let (abort, aborted) = oneshot::channel();
+    let client = driver::run(async |exec| {
+        let attempt = probe::read_limited(listener, bound, target, transport, prefix, exec, limits)
+            .await
+            .expect("owned address");
+        // A cancelled reader can own the prefix signal instead of the reset
+        // fixture. Stop that peer before it polls the closed prefix channel.
+        // Keep normal completion strict and keep Stall's EOF check.
+        if matches!(&attempt, Attempt::Interrupted { progress, .. }
+            if progress.first.is_none() || reset_after_prefix)
+        {
+            let _ = abort.send(());
+        } else {
+            let _ = release.send(());
+        }
+        attempt
+    });
+    let peer = driver::run(async |exec| {
+        tokio::select! {
+            biased;
+            Ok(()) = aborted => None,
+            calls = serve_scoped(listener, mode, transport, stop, exec, Some(target)) => Some(calls),
+        }
+    });
+    let (attempt, calls) = tokio::join!(Box::pin(client), Box::pin(peer));
+    if let Some(calls) = calls {
+        assert_eq!(
+            calls,
+            usize::from(
+                attempt
+                    .reading()
+                    .is_none_or(|r| r.progress.headers.is_some())
+            )
+        );
+    }
+    attempt
 }

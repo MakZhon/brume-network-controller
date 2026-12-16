@@ -1,7 +1,13 @@
 //! M2D: local HTTP/1.1, HTTP/2 and HTTP/3 bytes, not playback.
 //! Run with `cargo test --locked --test m2d_loopback -- --nocapture` in controller/.
+#[path = "m2d_loopback/attempt.rs"]
+mod attempt;
 #[path = "m2d_loopback/driver.rs"]
 mod driver;
+#[path = "m2d_loopback/fallback.rs"]
+mod fallback;
+#[path = "m2d_loopback/fallback_tests.rs"]
+mod fallback_tests;
 #[path = "m2d_loopback/h2_tests.rs"]
 mod h2_tests;
 #[path = "m2d_loopback/h3_tests.rs"]
@@ -207,6 +213,22 @@ fn local_cycle(seq: u64, controls: [Measurement; 2]) -> Cycle {
         controls,
         checks: Default::default(),
     }
+}
+
+async fn controlled_cycle(listener: &TcpListener, seq: u64, mode: Mode) -> Cycle {
+    let control = async |target| {
+        get_reading(listener, target, mode)
+            .await
+            .measurement()
+            .unwrap()
+    };
+    local_cycle(
+        seq,
+        [
+            control(Target::ControlA).await,
+            control(Target::ControlB).await,
+        ],
+    )
 }
 
 fn monitor() -> Monitor {

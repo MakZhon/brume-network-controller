@@ -1,7 +1,8 @@
 //! Strict, one-shot H3 client. The peer fixture is not visible to the reader.
 use super::{
+    attempt::{Attempt, Limits},
     driver::Scoped,
-    probe::{self, Budget, FIRST, HANDSHAKE, Phase, Problem, Progress, Reading, Target},
+    probe::{self, Budget, FIRST, HANDSHAKE, Phase, Problem, Progress, Target},
     server::BLOCK,
     tls,
 };
@@ -18,7 +19,7 @@ use std::{
 };
 use tokio::{
     sync::oneshot,
-    time::{Duration, Instant, timeout_at},
+    time::{Duration, Instant},
 };
 
 pub const TOTAL: Duration = Duration::from_millis(1300);
@@ -88,43 +89,49 @@ impl Pair {
         requested: SocketAddr,
         target: Target,
         received: oneshot::Sender<()>,
-    ) -> Option<Reading> {
+        limits: Limits,
+    ) -> Option<Attempt> {
         let bound = self.server.local_addr().unwrap();
         if requested != bound || bound.ip() != Ipv4Addr::LOCALHOST {
             return None;
         }
         let budget = Budget::phased(TOTAL);
-        let mut progress = Progress::new(Version::HTTP_3);
-        progress.phase = Phase::Quic;
-        let exchange = async {
-            let connecting = self
-                .client
-                .connect(bound, tls::NAME)
-                .expect("valid local QUIC configuration and address");
-            let connected = budget
-                .before(
-                    budget.start + HANDSHAKE,
-                    Problem::ConnectTimeout,
-                    connecting,
+        Some(
+            limits
+                .observe(
+                    budget,
+                    target,
+                    Version::HTTP_3,
+                    received,
+                    async |progress, signal| {
+                        progress.phase = Phase::Quic;
+                        let connecting = self
+                            .client
+                            .connect(bound, tls::NAME)
+                            .expect("valid local QUIC configuration and address");
+                        let connected = budget
+                            .before(
+                                budget.start + HANDSHAKE,
+                                Problem::ConnectTimeout,
+                                connecting,
+                            )
+                            .await;
+                        progress.quic = Some(budget.start.elapsed());
+                        let conn = connected?.map_err(handshake_problem)?;
+                        // Both Rustls configs permit TLS 1.3 only. Quinn exposes ALPN
+                        // but no standalone TLS duration or version in HandshakeData.
+                        progress.tls_version = Some(rustls::ProtocolVersion::TLSv1_3);
+                        let data = handshake(&conn);
+                        let alpn = data.protocol.ok_or(Problem::MissingAlpn)?;
+                        progress.alpn = Some(String::from_utf8_lossy(&alpn).into_owned());
+                        if alpn != H3 {
+                            return Err(Problem::NoCommonAlpn);
+                        }
+                        get(conn, bound, target, budget, progress, signal).await
+                    },
                 )
-                .await;
-            progress.quic = Some(budget.start.elapsed());
-            let conn = connected?.map_err(handshake_problem)?;
-            // Both Rustls configs permit TLS 1.3 only. Quinn exposes ALPN
-            // but no standalone TLS duration or version in HandshakeData.
-            progress.tls_version = Some(rustls::ProtocolVersion::TLSv1_3);
-            let data = handshake(&conn);
-            let alpn = data.protocol.ok_or(Problem::MissingAlpn)?;
-            progress.alpn = Some(String::from_utf8_lossy(&alpn).into_owned());
-            if alpn != H3 {
-                return Err(Problem::NoCommonAlpn);
-            }
-            get(conn, bound, target, budget, &mut progress, received).await
-        };
-        let result = timeout_at(budget.total_by, exchange)
-            .await
-            .unwrap_or(Err(Problem::Deadline));
-        Some(budget.finish(target, progress, result))
+                .await,
+        )
     }
 }
 
