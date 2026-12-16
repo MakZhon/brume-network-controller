@@ -29,6 +29,9 @@ struct AppState {
 }
 
 impl AppState {
+    fn source(&self) -> &'static str {
+        self.snapshots.borrow().source()
+    }
     fn snapshot_id(&self) -> u64 {
         self.snapshots.borrow().snapshot_id
     }
@@ -41,12 +44,21 @@ pub fn router() -> Router {
 }
 
 pub fn with_snapshots(snapshots: Snapshots) -> Router {
-    let app = Router::new()
+    let app = if snapshots.borrow().live.is_some() {
+        Router::new()
+            .route("/api/v1/status", get(live_status))
+            .route("/api/v1/system", get(live_status))
+            .route("/api/v1/engines", get(live_status))
+            .route("/api/v1/firewall", get(live_status))
+    } else {
+        Router::new()
+            .route("/api/v1/status", get(status))
+            .route("/api/v1/engines", get(engines))
+            .route("/api/v1/firewall", get(firewall))
+            .route("/api/v1/system", get(system))
+    };
+    let app = app
         .route("/healthz", get(health))
-        .route("/api/v1/status", get(status))
-        .route("/api/v1/engines", get(engines))
-        .route("/api/v1/firewall", get(firewall))
-        .route("/api/v1/system", get(system))
         .route("/api/v1/health", get(monitoring::health))
         .route("/api/v1/checks", get(monitoring::checks))
         .route("/api/v1/incidents", get(monitoring::incidents))
@@ -55,11 +67,11 @@ pub fn with_snapshots(snapshots: Snapshots) -> Router {
     let app = app
         .route("/", get(asset))
         .route("/assets/{file}", get(asset));
-    app.fallback(
-        |State(state): State<AppState>| async move { ApiError::NotFound(state.snapshot_id()) },
-    )
+    app.fallback(|State(state): State<AppState>| async move {
+        ApiError::NotFound(state.snapshot_id(), state.source())
+    })
     .method_not_allowed_fallback(|State(state): State<AppState>| async move {
-        ApiError::Method(state.snapshot_id())
+        ApiError::Method(state.snapshot_id(), state.source())
     })
     .with_state(AppState {
         history: Arc::new(History::default()),
@@ -101,32 +113,44 @@ fn reply<T: Serialize>(snapshot_id: u64, scenario: Scenario, timestamp: u64, dat
 }
 
 enum ApiError {
-    Query(u64),
-    Method(u64),
-    NotFound(u64),
+    Query(u64, &'static str),
+    Method(u64, &'static str),
+    NotFound(u64, &'static str),
 }
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        let (snapshot_id, status, code, message) = match self {
-            Self::Query(id) => (
+        let (snapshot_id, source, status, code, message) = match self {
+            Self::Query(id, source) => (
                 id,
+                source,
                 StatusCode::BAD_REQUEST,
                 "invalid_query",
-                "Invalid mock scenario or query",
+                if source == "mock" {
+                    "Invalid mock scenario or query"
+                } else {
+                    "Invalid query"
+                },
             ),
-            Self::Method(id) => (
+            Self::Method(id, source) => (
                 id,
+                source,
                 StatusCode::METHOD_NOT_ALLOWED,
                 "read_only",
                 "Only reads are supported",
             ),
-            Self::NotFound(id) => (id, StatusCode::NOT_FOUND, "not_found", "Resource not found"),
+            Self::NotFound(id, source) => (
+                id,
+                source,
+                StatusCode::NOT_FOUND,
+                "not_found",
+                "Resource not found",
+            ),
         };
         (
             status,
             Json(serde_json::json!({
-                "api_version": "v1", "source": "mock", "timestamp": timestamp(),
+                "api_version": "v1", "source": source, "timestamp": timestamp(),
                 "snapshot_id": snapshot_id, "error": { "code": code, "message": message }
             })),
         )
@@ -144,7 +168,42 @@ struct Options {
 type Params = Result<Query<Options>, QueryRejection>;
 
 fn scenario(params: Params, id: u64) -> Result<Scenario, ApiError> {
-    params.map(|q| q.scenario).map_err(|_| ApiError::Query(id))
+    params
+        .map(|q| q.scenario)
+        .map_err(|_| ApiError::Query(id, "mock"))
+}
+
+// Serve the entire live page from one publication, even across a cycle boundary.
+async fn live_status(
+    State(state): State<AppState>,
+    uri: axum::http::Uri,
+) -> Result<Response, ApiError> {
+    use serde_json::json;
+    let view = Arc::clone(&state.snapshots.borrow());
+    if uri.query().is_some() {
+        return Err(ApiError::Query(view.snapshot_id, view.source()));
+    }
+    let live = view.live.as_ref().expect("fixed live router");
+    let device = live.device.as_deref();
+    let data = match uri.path() {
+        "/api/v1/system" => json!(device.map(|d| &d.system)),
+        "/api/v1/engines" => json!(device.map(|d| [&d.engine])),
+        "/api/v1/firewall" => json!(device.map(|d| &d.firewall)),
+        _ => json!({
+            "live":live,
+            "health":monitoring::summary(&view),
+            "incidents": {
+                "active":view.incidents.active,
+                "completed":view.incidents.completed.iter().take(10).collect::<Vec<_>>(),
+            },
+        }),
+    };
+    let response = json!({
+        "api_version": "v1", "source": view.source(), "run_id": state.run_id,
+        "device_source": device.map(|d| d.source), "device_at_s": live.device_at_s,
+        "snapshot_id": view.snapshot_id, "at_s": view.at_s, "data": data
+    });
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(response)).into_response())
 }
 
 #[derive(Serialize)]
@@ -218,7 +277,7 @@ async fn firewall(State(state): State<AppState>, params: Params) -> Result<Respo
 
 async fn health(State(state): State<AppState>) -> impl IntoResponse {
     Json(serde_json::json!({
-        "api_version": "v1", "source": "mock", "timestamp": timestamp(), "status": "ok",
+        "api_version": "v1", "source": state.source(), "timestamp": timestamp(), "status": "ok",
         "snapshot_id": state.snapshot_id()
     }))
 }
@@ -237,10 +296,10 @@ async fn asset(State(state): State<AppState>, uri: axum::http::Uri) -> Result<Re
         Some("css") => "text/css; charset=utf-8",
         Some("woff2") => "font/woff2",
         Some("svg") => "image/svg+xml",
-        _ => return Err(ApiError::NotFound(state.snapshot_id())),
+        _ => return Err(ApiError::NotFound(state.snapshot_id(), state.source())),
     };
     let file = WEB
         .get_file(path)
-        .ok_or_else(|| ApiError::NotFound(state.snapshot_id()))?;
+        .ok_or_else(|| ApiError::NotFound(state.snapshot_id(), state.source()))?;
     Ok(([(header::CONTENT_TYPE, content_type)], file.contents()).into_response())
 }

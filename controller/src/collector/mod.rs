@@ -1,5 +1,7 @@
 //! One writer for the monitor, incident history and both metric resolutions.
+mod live;
 pub mod metrics;
+pub use live::{Live, Mode};
 mod scenario;
 
 use crate::health::{Change, Event, ModelError, Monitor, Policy, Revision, Snapshot, Transition};
@@ -59,7 +61,8 @@ impl Incidents {
 pub struct Published {
     pub snapshot_id: u64,
     pub at_s: u64,
-    pub scenario: Scenario,
+    pub scenario: Option<Scenario>,
+    pub live: Option<Live>,
     pub finished: bool,
     pub health: Snapshot,
     pub incidents: Incidents,
@@ -68,11 +71,20 @@ pub struct Published {
 }
 
 pub type Snapshots = watch::Receiver<Arc<Published>>;
+impl Published {
+    pub fn source(&self) -> &'static str {
+        self.live.as_ref().map_or("mock", |l| l.mode.source())
+    }
+}
 type Timeline = Box<dyn Iterator<Item = (u64, Event)> + Send>;
 
 struct Replay {
     scenario: Scenario,
     events: Peekable<Timeline>,
+    core: Core,
+}
+
+struct Core {
     monitor: Monitor,
     incidents: Incidents,
     hour: Grid,
@@ -90,11 +102,38 @@ impl Replay {
         Ok(Self {
             scenario,
             events: events.peekable(),
+            core: Core::new(monitor),
+        })
+    }
+
+    fn advance_to(&mut self, now: u64) -> Result<(), ModelError> {
+        // A late wakeup must not turn old observations into fresh recovery votes.
+        while let Some((at, event)) = self.events.next_if(|(at, _)| *at <= now) {
+            self.core.apply(at, event)?;
+        }
+        self.core.apply(now, Event::Tick)
+    }
+
+    fn publish(&mut self, now: u64, snapshot_id: u64) -> Result<Arc<Published>, ModelError> {
+        self.advance_to(now)?;
+        Ok(self.core.publish(
+            now,
+            snapshot_id,
+            Some(self.scenario),
+            self.events.peek().is_none(),
+            None,
+        ))
+    }
+}
+
+impl Core {
+    fn new(monitor: Monitor) -> Self {
+        Self {
             hour: Grid::new(monitor.snapshot(), 60, 60),
             day: Grid::new(monitor.snapshot(), 600, 144),
             monitor,
             incidents: Incidents::default(),
-        })
+        }
     }
 
     fn apply(&mut self, at: u64, event: Event) -> Result<(), ModelError> {
@@ -121,32 +160,36 @@ impl Replay {
         Ok(())
     }
 
-    fn advance_to(&mut self, now: u64) -> Result<(), ModelError> {
-        // A late wakeup must not turn old observations into fresh recovery votes.
-        while let Some((at, event)) = self.events.next_if(|(at, _)| *at <= now) {
-            self.apply(at, event)?;
-        }
-        self.apply(now, Event::Tick)
-    }
-
-    fn publish(&mut self, now: u64, snapshot_id: u64) -> Result<Arc<Published>, ModelError> {
-        self.advance_to(now)?;
-        Ok(Arc::new(Published {
+    fn publish(
+        &self,
+        now: u64,
+        snapshot_id: u64,
+        scenario: Option<Scenario>,
+        finished: bool,
+        live: Option<Live>,
+    ) -> Arc<Published> {
+        Arc::new(Published {
             snapshot_id,
             at_s: now,
-            scenario: self.scenario,
-            finished: self.events.peek().is_none(),
+            scenario,
+            finished,
+            live,
             health: self.monitor.snapshot().clone(),
             incidents: self.incidents.clone(),
             hour: self.hour.clone(),
             day: self.day.clone(),
-        }))
+        })
     }
+}
+
+enum Source {
+    Replay(Replay),
+    Live(live::Worker),
 }
 
 pub struct Collector {
     start: Instant,
-    replay: Replay,
+    source: Source,
     sender: watch::Sender<Arc<Published>>,
 }
 
@@ -156,7 +199,7 @@ impl Collector {
         let initial = replay.publish(0, 1)?;
         Ok(Self {
             start: Instant::now(),
-            replay,
+            source: Source::Replay(replay),
             sender: watch::Sender::new(initial),
         })
     }
@@ -166,7 +209,13 @@ impl Collector {
     }
 
     /// Consuming `self` prevents two tasks from driving the same replay.
-    pub async fn run(mut self, mut stop: oneshot::Receiver<()>) -> Result<(), ModelError> {
+    pub async fn run(self, mut stop: oneshot::Receiver<()>) -> Result<(), ModelError> {
+        let mut replay = match self.source {
+            Source::Replay(replay) => replay,
+            Source::Live(worker) => {
+                return Box::pin(worker.run(self.start, self.sender, stop)).await;
+            }
+        };
         let period = Duration::from_secs(PERIOD_S);
         let mut interval = time::interval_at(self.start + period, period);
         interval.set_missed_tick_behavior(MissedTickBehavior::Skip);
@@ -178,7 +227,7 @@ impl Collector {
                 _ = interval.tick() => {
                     id += 1;
                     let now = self.start.elapsed().as_secs();
-                    let view = self.replay.publish(now, id)?;
+                    let view = replay.publish(now, id)?;
                     self.sender.send_replace(view);
                 }
             }

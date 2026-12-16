@@ -44,12 +44,12 @@ fn delayed_wakeup_replays_at_original_times_then_expires() {
     }
     let key = &scenario::catalog()[0];
     assert_eq!(
-        regular.monitor.snapshot().streams[key].series[&TCP].status,
+        regular.core.monitor.snapshot().streams[key].series[&TCP].status,
         Status::Healthy
     );
     regular.advance_to(96).unwrap();
     assert_eq!(
-        regular.monitor.snapshot().streams[key].series[&TCP].status,
+        regular.core.monitor.snapshot().streams[key].series[&TCP].status,
         Status::Stale
     );
     let expected = regular.publish(1000, 1).unwrap();
@@ -83,10 +83,14 @@ fn half_open_intervals_skip_duplicates_and_preserve_missing_values() {
     ];
     let mut replay = Replay::new(Scenario::Demo, Box::new(events.into_iter())).unwrap();
     replay.advance_to(59).unwrap();
-    assert!(replay.hour.streams[0].series[&TCP].completed.is_empty());
+    assert!(
+        replay.core.hour.streams[0].series[&TCP]
+            .completed
+            .is_empty()
+    );
     replay.advance_to(600).unwrap();
-    assert_eq!(replay.monitor.snapshot().ignored_cycles, 2);
-    let hour = &replay.hour.streams[0].series[&TCP];
+    assert_eq!(replay.core.monitor.snapshot().ignored_cycles, 2);
+    let hour = &replay.core.hour.streams[0].series[&TCP];
     assert_eq!(hour.completed.len(), 10);
     let first = hour.completed[0].unwrap();
     assert_eq!(
@@ -102,12 +106,12 @@ fn half_open_intervals_skip_duplicates_and_preserve_missing_values() {
     assert_eq!(json["completed_total"]["valid"], 4);
     assert_eq!(json["completed_total"]["skipped"], 3);
     assert_eq!(json["completed_total"]["success_percent"], 50.0);
-    let day = &replay.day.streams[0].series[&TCP];
+    let day = &replay.core.day.streams[0].series[&TCP];
     assert_eq!(day.completed.len(), 1);
     assert_eq!(day.completed[0].unwrap().success_percent(), Some(50.0));
     assert_eq!(day.current, hour.current);
     assert_eq!(day.current.unwrap().fail, 1);
-    assert!(replay.day.streams[1].series[&TCP].completed[0].is_none());
+    assert!(replay.core.day.streams[1].series[&TCP].completed[0].is_none());
 }
 
 #[test]
@@ -125,7 +129,10 @@ fn retention_boundary_and_large_jump_do_not_replay_or_fill_gaps() {
         (u64::MAX, false, false),
     ] {
         replay.advance_to(at).unwrap();
-        for (grid, has_vote) in [(&replay.hour, hour_has_vote), (&replay.day, day_has_vote)] {
+        for (grid, has_vote) in [
+            (&replay.core.hour, hour_has_vote),
+            (&replay.core.day, day_has_vote),
+        ] {
             let row = &grid.streams[0].series[&TCP];
             assert_eq!(
                 row.completed.iter().flatten().count(),
@@ -133,7 +140,7 @@ fn retention_boundary_and_large_jump_do_not_replay_or_fill_gaps() {
             );
             assert!(row.current.is_none());
         }
-        assert_eq!(replay.monitor.snapshot().accepted_cycles, 1);
+        assert_eq!(replay.core.monitor.snapshot().accepted_cycles, 1);
     }
 }
 
@@ -166,17 +173,17 @@ fn revision_does_not_mix_votes_or_close_another_stream() {
     ];
     let mut replay = Replay::new(Scenario::Demo, Box::new(events.into_iter())).unwrap();
     replay.advance_to(95).unwrap();
-    let snapshot = replay.monitor.snapshot();
+    let snapshot = replay.core.monitor.snapshot();
     assert_eq!((snapshot.accepted_cycles, snapshot.ignored_cycles), (5, 1));
     assert_eq!(snapshot.streams[&key].series[&TCP].status, Status::Healthy);
-    assert_eq!(replay.incidents.completed.len(), 1);
-    let incident = &replay.incidents.completed[0];
+    assert_eq!(replay.core.incidents.completed.len(), 1);
+    let incident = &replay.core.incidents.completed[0];
     assert_eq!(incident.opened.id, incident.closed.id);
     assert_eq!(
         incident.closed.change,
         Change::Superseded { by: Revision(2) }
     );
-    for grid in [&replay.hour, &replay.day] {
+    for grid in [&replay.core.hour, &replay.core.day] {
         let changed = &grid.streams[0];
         assert_eq!(changed.revision, Revision(2));
         let row = &changed.series[&TCP];

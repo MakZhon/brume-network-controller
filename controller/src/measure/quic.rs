@@ -1,20 +1,23 @@
 //! Strict, one-shot H3 client. The peer fixture is not visible to the reader.
 use super::{
     attempt::{Attempt, Limits},
-    driver::Scoped,
     probe::{self, Budget, FIRST, HANDSHAKE, Phase, Problem, Progress, Target},
-    server::BLOCK,
-    tls,
 };
+#[cfg(any(test, feature = "lab"))]
+use super::{driver::Scoped, tls};
 use axum::http::{HeaderMap, Request, StatusCode, Version, header::CONTENT_LENGTH};
 use bytes::Buf;
 use h3::error::{Code, ConnectionError as H3ConnectionError, LocalError, StreamError};
+#[cfg(any(test, feature = "lab"))]
 use quinn::{
-    AsyncUdpSocket, Connection, ConnectionError, Endpoint, Runtime,
-    crypto::rustls::{HandshakeData, QuicClientConfig, QuicServerConfig},
+    AsyncUdpSocket, Runtime,
+    crypto::rustls::{QuicClientConfig, QuicServerConfig},
 };
+use quinn::{Connection, ConnectionError, Endpoint, crypto::rustls::HandshakeData};
+use std::net::SocketAddr;
+#[cfg(any(test, feature = "lab"))]
 use std::{
-    net::{Ipv4Addr, SocketAddr, UdpSocket},
+    net::{Ipv4Addr, UdpSocket},
     sync::{Arc, Weak},
 };
 use tokio::{
@@ -25,12 +28,14 @@ use tokio::{
 pub const TOTAL: Duration = Duration::from_millis(1300);
 const H3: &[u8] = b"h3";
 
+#[cfg(any(test, feature = "lab"))]
 pub struct Pair {
     pub server: Endpoint,
     pub client: Endpoint,
     pub sockets: [Weak<dyn AsyncUdpSocket>; 2],
 }
 
+#[cfg(any(test, feature = "lab"))]
 impl Pair {
     pub fn bind(case: tls::Case, scope: Scoped, server_window: Option<u32>) -> Self {
         let runtime = Arc::new(scope);
@@ -95,46 +100,67 @@ impl Pair {
         if requested != bound || bound.ip() != Ipv4Addr::LOCALHOST {
             return None;
         }
-        let budget = Budget::phased(TOTAL);
-        Some(
-            limits
-                .observe(
-                    budget,
-                    target,
-                    Version::HTTP_3,
-                    received,
-                    async |progress, signal| {
-                        progress.phase = Phase::Quic;
-                        let connecting = self
-                            .client
-                            .connect(bound, tls::NAME)
-                            .expect("valid local QUIC configuration and address");
-                        let connected = budget
-                            .before(
-                                budget.start + HANDSHAKE,
-                                Problem::ConnectTimeout,
-                                connecting,
-                            )
-                            .await;
-                        progress.quic = Some(budget.start.elapsed());
-                        let conn = connected?.map_err(handshake_problem)?;
-                        // Both Rustls configs permit TLS 1.3 only. Quinn exposes ALPN
-                        // but no standalone TLS duration or version in HandshakeData.
-                        progress.tls_version = Some(rustls::ProtocolVersion::TLSv1_3);
-                        let data = handshake(&conn);
-                        let alpn = data.protocol.ok_or(Problem::MissingAlpn)?;
-                        progress.alpn = Some(String::from_utf8_lossy(&alpn).into_owned());
-                        if alpn != H3 {
-                            return Err(Problem::NoCommonAlpn);
-                        }
-                        get(conn, bound, target, budget, progress, signal).await
-                    },
-                )
-                .await,
-        )
+        Some(request(&self.client, bound, tls::NAME, target, received, limits).await)
     }
 }
 
+pub(super) async fn request(
+    client: &Endpoint,
+    bound: SocketAddr,
+    hostname: &str,
+    target: Target,
+    received: oneshot::Sender<()>,
+    limits: Limits,
+) -> Attempt {
+    let budget = Budget::phased(TOTAL);
+
+    limits
+        .observe(
+            budget,
+            target,
+            Version::HTTP_3,
+            received,
+            async |progress, signal| {
+                progress.phase = Phase::Quic;
+                let connecting = client
+                    .connect(bound, hostname)
+                    .map_err(|_| Problem::Handshake)?;
+                let connected = budget
+                    .before(
+                        budget.start + HANDSHAKE,
+                        Problem::ConnectTimeout,
+                        connecting,
+                    )
+                    .await;
+                progress.quic = Some(budget.start.elapsed());
+                let conn = connected?.map_err(handshake_problem)?;
+                // Both Rustls configs permit TLS 1.3 only. Quinn exposes ALPN
+                // but no standalone TLS duration or version in HandshakeData.
+                progress.tls_version = Some(rustls::ProtocolVersion::TLSv1_3);
+                let data = conn
+                    .handshake_data()
+                    .and_then(|d| d.downcast::<HandshakeData>().ok())
+                    .ok_or(Problem::Handshake)?;
+                let alpn = data.protocol.ok_or(Problem::MissingAlpn)?;
+                progress.alpn = Some(String::from_utf8_lossy(&alpn).into_owned());
+                if alpn != H3 {
+                    return Err(Problem::NoCommonAlpn);
+                }
+                get(
+                    conn,
+                    format!("{hostname}:{}", bound.port()),
+                    target,
+                    budget,
+                    progress,
+                    signal,
+                )
+                .await
+            },
+        )
+        .await
+}
+
+#[cfg(any(test, feature = "lab"))]
 pub fn handshake(conn: &Connection) -> Box<HandshakeData> {
     conn.handshake_data()
         .unwrap()
@@ -196,7 +222,7 @@ fn validate_length(headers: &HeaderMap, received: usize) -> Result<(), Problem> 
 
 async fn get(
     conn: Connection,
-    bound: SocketAddr,
+    authority: String,
     target: Target,
     budget: Budget,
     progress: &mut Progress,
@@ -205,18 +231,16 @@ async fn get(
     progress.phase = Phase::HttpSetup;
     let start = Instant::now();
     let by = start + FIRST;
-    let setup = h3::client::new(h3_quinn::Connection::new(conn.clone()));
+    let mut builder = h3::client::builder();
+    let setup = builder
+        .max_field_section_size(16 * 1024)
+        .build::<_, _, bytes::Bytes>(h3_quinn::Connection::new(conn.clone()));
     let ready = budget.before(by, Problem::FirstResponse, setup).await;
     progress.headers = Some(start.elapsed());
     let (mut driver, mut sender) = ready?.map_err(|_| connection_problem(&conn, Problem::Http))?;
-    let request = Request::get(format!(
-        "https://{}:{}{}",
-        tls::NAME,
-        bound.port(),
-        target.path()
-    ))
-    .body(())
-    .unwrap();
+    let request = Request::get(format!("https://{authority}{}", target.path()))
+        .body(())
+        .unwrap();
     let transfer = async {
         let send_error = |e| stream_problem(e, &conn, Problem::RequestStopped, Problem::Http);
         let headers = async {
@@ -280,7 +304,7 @@ async fn get(
             });
             Some((chunk, stream))
         });
-        probe::consume(chunks, target, budget, progress, received, BLOCK).await?;
+        probe::consume(chunks, target, budget, progress, received, 8192).await?;
         validate_length(response.headers(), progress.bytes())
     };
     tokio::pin!(transfer);

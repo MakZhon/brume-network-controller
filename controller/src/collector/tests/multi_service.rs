@@ -43,12 +43,12 @@ fn same_api_check_is_independent_by_service_and_source() {
             if seq > 3 {
                 c.checks.insert((recovered, ApiTcp), Measurement::new(Pass));
             }
-            r.apply(seq, Event::Cycle(c)).unwrap();
+            r.core.apply(seq, Event::Cycle(c)).unwrap();
         }
         if seq == 3 {
-            assert_eq!(r.incidents.active.len(), 6);
+            assert_eq!(r.core.incidents.active.len(), 6);
             for key in &sources[..3] {
-                let rows = &r.monitor.snapshot().streams[key].series;
+                let rows = &r.core.monitor.snapshot().streams[key].series;
                 let yt = rows[&YT_API].active.as_ref().unwrap();
                 let dc = rows[&DC_API].active.as_ref().unwrap();
                 assert_ne!(yt, dc);
@@ -57,37 +57,38 @@ fn same_api_check_is_independent_by_service_and_source() {
                         (&id.stream, id.revision, id.opened_seq),
                         (key, Revision(1), 3)
                     );
-                    assert!(r.incidents.active.iter().any(|a| &a.id == id));
+                    assert!(r.core.incidents.active.iter().any(|a| &a.id == id));
                 }
             }
         }
     }
-    assert_eq!(r.monitor.snapshot().accepted_cycles, 18);
-    assert_eq!(r.incidents.completed.len(), 3);
-    assert_eq!(r.incidents.active.len(), 3);
+    assert_eq!(r.core.monitor.snapshot().accepted_cycles, 18);
+    assert_eq!(r.core.incidents.completed.len(), 3);
+    assert_eq!(r.core.incidents.active.len(), 3);
     for (index, key) in sources.iter().take(3).enumerate() {
         let (healthy, down) = if index == 2 {
             (DC_API, YT_API)
         } else {
             (YT_API, DC_API)
         };
-        let rows = &r.monitor.snapshot().streams[key].series;
+        let rows = &r.core.monitor.snapshot().streams[key].series;
         assert!(rows[&healthy].window.is_empty());
         assert_eq!(rows[&healthy].status, Status::Healthy);
         assert!(rows[&healthy].active.is_none());
         assert_eq!(rows[&down].window.len(), 5);
         assert_eq!(rows[&down].status, Status::Degraded);
         let active = rows[&down].active.as_ref().unwrap();
-        assert!(r.incidents.active.iter().any(|a| &a.id == active));
+        assert!(r.core.incidents.active.iter().any(|a| &a.id == active));
         assert!(
-            r.incidents
+            r.core
+                .incidents
                 .completed
                 .iter()
                 .any(|c| c.closed.id.stream == *key
                     && c.closed.id.series == healthy
                     && c.closed.change == Change::Recovered)
         );
-        for grid in [&r.hour, &r.day] {
+        for grid in [&r.core.hour, &r.core.day] {
             let series = &grid.streams[index].series;
             let up = series[&healthy].current.unwrap();
             let failed = series[&down].current.unwrap();
@@ -110,11 +111,11 @@ fn controls_vote_once_across_both_services() {
         if seq == 5 {
             c.controls[1] = Measurement::new(Pass);
         }
-        r.apply(seq, Event::Cycle(c)).unwrap();
-        let rows = &r.monitor.snapshot().streams[key].series;
+        r.core.apply(seq, Event::Cycle(c)).unwrap();
+        let rows = &r.core.monitor.snapshot().streams[key].series;
         if seq == 3 {
-            assert_eq!(r.incidents.active.len(), 1);
-            assert_eq!(r.incidents.active[0].id.series, Series::Network);
+            assert_eq!(r.core.incidents.active.len(), 1);
+            assert_eq!(r.core.incidents.active[0].id.series, Series::Network);
             assert_eq!(rows[&Series::Network].status, Status::NetworkOutage);
             for row in [YT_API, DC_API] {
                 assert_eq!(
@@ -134,9 +135,11 @@ fn controls_vote_once_across_both_services() {
             assert_eq!(rows[&DC_API].status, Status::Healthy);
         }
     }
-    let net = r.hour.streams[0].series[&Series::Network].current.unwrap();
+    let net = r.core.hour.streams[0].series[&Series::Network]
+        .current
+        .unwrap();
     assert_eq!((net.pass, net.fail, net.unknown), (1, 3, 1));
-    assert_eq!(r.monitor.snapshot().accepted_cycles, 5);
+    assert_eq!(r.core.monitor.snapshot().accepted_cycles, 5);
 }
 
 #[test]
@@ -162,9 +165,9 @@ fn missing_media_unsupported_and_duplicates_cannot_recover_voice() {
             c.checks
                 .insert((Discord, VoiceMedia), Measurement::new(result));
         }
-        r.apply(seq, Event::Cycle(c.clone())).unwrap();
-        r.apply(seq, Event::Cycle(c)).unwrap();
-        let rows = &r.monitor.snapshot().streams[key].series;
+        r.core.apply(seq, Event::Cycle(c.clone())).unwrap();
+        r.core.apply(seq, Event::Cycle(c)).unwrap();
+        let rows = &r.core.monitor.snapshot().streams[key].series;
         assert_eq!(rows[&YT_API].status, Status::Healthy);
         assert_eq!(
             rows[&Series::Service(Discord, GatewayWs)].status,
@@ -183,9 +186,9 @@ fn missing_media_unsupported_and_duplicates_cannot_recover_voice() {
         }
         assert_eq!(rows[&VOICE].active.is_some(), (3..=10).contains(&seq));
     }
-    assert_eq!(r.monitor.snapshot().ignored_cycles, 11);
-    assert_eq!(r.incidents.completed[0].closed.at_s, 11);
-    let voice = r.day.streams[0].series[&VOICE].current.unwrap();
+    assert_eq!(r.core.monitor.snapshot().ignored_cycles, 11);
+    assert_eq!(r.core.incidents.completed[0].closed.at_s, 11);
+    let voice = r.core.day.streams[0].series[&VOICE].current.unwrap();
     assert_eq!(
         (voice.pass, voice.fail, voice.unknown, voice.unsupported),
         (6, 3, 1, 1)
@@ -209,10 +212,10 @@ fn fallback_preserves_actual_protocol_without_crediting_http3() {
             c.checks.insert((Youtube, VideoQuic), fallback);
             c.checks.insert((Youtube, VideoTcp), fallback);
         }
-        r.apply(seq, Event::Cycle(c)).unwrap();
+        r.core.apply(seq, Event::Cycle(c)).unwrap();
     }
     let quic = Series::Service(Youtube, VideoQuic);
-    let rows = &r.monitor.snapshot().streams[&scenario::catalog()[0]].series;
+    let rows = &r.core.monitor.snapshot().streams[&scenario::catalog()[0]].series;
     let sample = rows[&quic].latest.unwrap();
     assert_eq!(sample.assessed, Unknown(UnknownReason::ProtocolMismatch));
     assert!(matches!(
@@ -226,7 +229,7 @@ fn fallback_preserves_actual_protocol_without_crediting_http3() {
     assert_eq!(rows[&quic].recovery_streak, 0);
     assert!(rows[&quic].active.is_some());
     assert_eq!(rows[&TCP].status, Status::Healthy);
-    let counts = r.hour.streams[0].series[&quic].current.unwrap();
+    let counts = r.core.hour.streams[0].series[&quic].current.unwrap();
     assert_eq!((counts.pass, counts.fail, counts.unknown), (0, 3, 3));
 }
 
@@ -239,18 +242,19 @@ fn foreign_pairs_cannot_advance_time_register_rows_or_influence_baseline() {
         (Scenario::MultiService, Discord, Network),
     ] {
         let mut r = Replay::new(scenario, Box::new(std::iter::empty())).unwrap();
-        r.apply(1, Event::Cycle(input(1, &[(Youtube, ApiTcp, Pass)])))
+        r.core
+            .apply(1, Event::Cycle(input(1, &[(Youtube, ApiTcp, Pass)])))
             .unwrap();
-        let before = r.monitor.snapshot().clone();
+        let before = r.core.monitor.snapshot().clone();
         let mut invalid = input(2, &[(service, id, Pass)]);
         invalid.controls = [Measurement::new(STALL); 2];
         assert_eq!(
-            r.apply(1000, Event::Cycle(invalid)),
+            r.core.apply(1000, Event::Cycle(invalid)),
             Err(ModelError::UnknownCheck(Series::Service(service, id)))
         );
-        assert_eq!(r.monitor.snapshot(), &before);
+        assert_eq!(r.core.monitor.snapshot(), &before);
         r.advance_to(2).unwrap();
-        assert_eq!(r.hour.current_start_s, 0);
+        assert_eq!(r.core.hour.current_start_s, 0);
     }
 }
 
@@ -260,22 +264,26 @@ fn one_revision_supersedes_both_services_and_rejects_late_votes() {
     let key = &scenario::catalog()[0];
     let failures = [(Youtube, ApiTcp, STALL), (Discord, ApiTcp, STALL)];
     for seq in 1..=3 {
-        r.apply(seq, Event::Cycle(input(seq, &failures))).unwrap();
+        r.core
+            .apply(seq, Event::Cycle(input(seq, &failures)))
+            .unwrap();
     }
-    r.apply(
-        70,
-        Event::Revision {
-            stream: key.clone(),
-            revision: Revision(2),
-        },
-    )
-    .unwrap();
-    r.apply(71, Event::Cycle(input(4, &failures))).unwrap();
-    assert_eq!(r.monitor.snapshot().ignored_cycles, 1);
-    assert!(r.incidents.active.is_empty());
-    assert_eq!(r.incidents.completed.len(), 2);
+    r.core
+        .apply(
+            70,
+            Event::Revision {
+                stream: key.clone(),
+                revision: Revision(2),
+            },
+        )
+        .unwrap();
+    r.core.apply(71, Event::Cycle(input(4, &failures))).unwrap();
+    assert_eq!(r.core.monitor.snapshot().ignored_cycles, 1);
+    assert!(r.core.incidents.active.is_empty());
+    assert_eq!(r.core.incidents.completed.len(), 2);
     for series in [YT_API, DC_API] {
         let incident = r
+            .core
             .incidents
             .completed
             .iter()
@@ -287,10 +295,10 @@ fn one_revision_supersedes_both_services_and_rejects_late_votes() {
             Change::Superseded { by: Revision(2) }
         );
         assert_eq!(
-            r.monitor.snapshot().streams[key].series[&series].status,
+            r.core.monitor.snapshot().streams[key].series[&series].status,
             Status::Unknown
         );
-        for grid in [&r.hour, &r.day] {
+        for grid in [&r.core.hour, &r.core.day] {
             let row = &grid.streams[0].series[&series];
             assert!(row.completed.iter().all(Option::is_none));
             assert!(row.current.is_none());
@@ -344,10 +352,10 @@ async fn full_catalog_retains_bounded_history_for_48h_and_repeated_reads() {
     let mut r = Replay::new(Scenario::MultiService, Box::new(events)).unwrap();
     for step in 1..=5760 {
         r.advance_to(step * 30).unwrap();
-        assert!(r.incidents.completed.len() <= 100);
-        assert!(r.incidents.active.len() <= 48);
+        assert!(r.core.incidents.completed.len() <= 100);
+        assert!(r.core.incidents.active.len() <= 48);
         if step % 120 == 0 {
-            for (grid, limit) in [(&r.hour, 60), (&r.day, 144)] {
+            for (grid, limit) in [(&r.core.hour, 60), (&r.core.day, 144)] {
                 assert_eq!(grid.streams.len(), 4);
                 for stream in &grid.streams {
                     assert_eq!(stream.series.len(), 12);
@@ -406,7 +414,7 @@ async fn full_catalog_retains_bounded_history_for_48h_and_repeated_reads() {
         }
     }
     assert!(Arc::ptr_eq(&view, &writer.borrow()));
-    assert_eq!(r.monitor.snapshot().accepted_cycles, 23040);
+    assert_eq!(r.core.monitor.snapshot().accepted_cycles, 23040);
 }
 
 #[test]
@@ -430,16 +438,16 @@ fn alternating_api_failures_do_not_accumulate_across_services() {
                 );
             }
         }
-        r.apply(at, Event::Cycle(c)).unwrap();
-        assert_eq!(r.monitor.snapshot().accepted_cycles, seq);
-        assert!(r.incidents.active.is_empty());
-        assert!(r.incidents.completed.is_empty());
+        r.core.apply(at, Event::Cycle(c)).unwrap();
+        assert_eq!(r.core.monitor.snapshot().accepted_cycles, seq);
+        assert!(r.core.incidents.active.is_empty());
+        assert!(r.core.incidents.completed.is_empty());
     }
     for series in [YT_API, DC_API] {
-        let row = &r.monitor.snapshot().streams[key].series[&series];
+        let row = &r.core.monitor.snapshot().streams[key].series[&series];
         assert_eq!(row.window.len(), 5);
         assert_eq!(row.status, Status::Healthy);
-        for grid in [&r.hour, &r.day] {
+        for grid in [&r.core.hour, &r.core.day] {
             let b = &grid.streams[0].series[&series];
             let totals = b
                 .completed
@@ -464,16 +472,16 @@ fn failed_http2_transfer_cannot_open_an_http3_incident() {
         let mut c = input(seq, &[]);
         c.checks.insert((Youtube, VideoQuic), fallback);
         c.checks.insert((Youtube, VideoTcp), fallback);
-        r.apply(seq, Event::Cycle(c)).unwrap();
+        r.core.apply(seq, Event::Cycle(c)).unwrap();
     }
-    let rows = &r.monitor.snapshot().streams[&scenario::catalog()[0]].series;
+    let rows = &r.core.monitor.snapshot().streams[&scenario::catalog()[0]].series;
     assert!(rows[&quic].active.is_none());
-    assert_eq!(r.incidents.active.len(), 1);
-    assert_eq!(r.incidents.active[0].id.series, TCP);
+    assert_eq!(r.core.incidents.active.len(), 1);
+    assert_eq!(r.core.incidents.active[0].id.series, TCP);
     let last = rows[&quic].latest.unwrap();
     assert_eq!(last.raw, Raw::Service(Some(fallback)));
     assert_eq!(last.assessed, Unknown(UnknownReason::ProtocolMismatch));
-    for grid in [&r.hour, &r.day] {
+    for grid in [&r.core.hour, &r.core.day] {
         let counts = grid.streams[0].series[&quic].current.unwrap();
         assert_eq!((counts.pass, counts.fail, counts.unknown), (0, 0, 3));
         assert_eq!(counts.success_percent(), None);
@@ -490,16 +498,16 @@ fn controls_must_match_the_declared_network_protocol() {
     for seq in 1..=3 {
         let mut c = input(seq, &[(Discord, ApiTcp, STALL)]);
         c.controls = [wrong, Measurement::new(Fail(Failure::Timeout))];
-        r.apply(seq, Event::Cycle(c)).unwrap();
+        r.core.apply(seq, Event::Cycle(c)).unwrap();
     }
-    let rows = &r.monitor.snapshot().streams[&scenario::catalog()[0]].series;
+    let rows = &r.core.monitor.snapshot().streams[&scenario::catalog()[0]].series;
     assert_eq!(rows[&Series::Network].status, Status::Unknown);
     assert_eq!(
         rows[&DC_API].latest.unwrap().assessed,
         Unknown(UnknownReason::BaselineMissing)
     );
-    assert!(r.incidents.active.is_empty());
-    for grid in [&r.hour, &r.day] {
+    assert!(r.core.incidents.active.is_empty());
+    for grid in [&r.core.hour, &r.core.day] {
         for series in [Series::Network, DC_API] {
             let counts = grid.streams[0].series[&series].current.unwrap();
             assert_eq!((counts.pass, counts.fail, counts.unknown), (0, 0, 3));
@@ -514,8 +522,8 @@ fn controls_must_match_the_declared_network_protocol() {
             ..Measurement::new(Pass)
         },
     ];
-    r.apply(4, Event::Cycle(c)).unwrap();
-    let rows = &r.monitor.snapshot().streams[&scenario::catalog()[0]].series;
+    r.core.apply(4, Event::Cycle(c)).unwrap();
+    let rows = &r.core.monitor.snapshot().streams[&scenario::catalog()[0]].series;
     assert_eq!(rows[&Series::Network].status, Status::Healthy);
     assert_eq!(rows[&DC_API].status, Status::Suspect);
 }
@@ -530,14 +538,14 @@ fn successful_fallback_still_contradicts_a_total_outage() {
             .get_mut(&(Youtube, VideoQuic))
             .unwrap()
             .observed_protocol = Some(Protocol::Http2);
-        r.apply(seq, Event::Cycle(c)).unwrap();
+        r.core.apply(seq, Event::Cycle(c)).unwrap();
     }
-    let rows = &r.monitor.snapshot().streams[&scenario::catalog()[0]].series;
+    let rows = &r.core.monitor.snapshot().streams[&scenario::catalog()[0]].series;
     for series in [Series::Network, Series::Service(Youtube, VideoQuic)] {
         assert_eq!(
             rows[&series].latest.unwrap().assessed,
             Unknown(UnknownReason::BaselineConflict)
         );
     }
-    assert!(r.incidents.active.is_empty());
+    assert!(r.core.incidents.active.is_empty());
 }

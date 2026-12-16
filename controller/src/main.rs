@@ -1,6 +1,6 @@
 use brume_controller::{
     api,
-    collector::{Collector, Scenario},
+    collector::{Collector, Mode, Scenario},
     health::ModelError,
 };
 use std::{
@@ -15,7 +15,7 @@ const HTTP_DRAIN: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Error)]
 enum StartupError {
-    #[error("Only BNC_MODE=mock is enabled. linux-lab and openwrt are disabled.")]
+    #[error("Expected BNC_MODE=mock, openwrt or lab (requires feature lab)")]
     Mode,
     #[error("BNC_LISTEN must be 127.0.0.1:<port>")]
     Bind,
@@ -25,16 +25,16 @@ enum StartupError {
         "Invalid BNC_SCENARIO: use demo, quic_only, network_only, revision_change, retention or multi_service"
     )]
     Scenario,
-    #[error("Mock collector: {0}")]
+    #[error("Collector: {0}")]
     Model(#[from] ModelError),
-    #[error("Mock collector task failed: {0}")]
+    #[error("Collector task failed: {0}")]
     Task(#[from] tokio::task::JoinError),
-    #[error("Mock collector stopped unexpectedly")]
+    #[error("Collector stopped unexpectedly")]
     Stopped,
 }
 
 fn listen_address(mode: &str, address: &str) -> Result<SocketAddrV4, StartupError> {
-    if mode != "mock" {
+    if !matches!(mode, "mock" | "openwrt") && !(cfg!(feature = "lab") && mode == "lab") {
         return Err(StartupError::Mode);
     }
     let addr: SocketAddrV4 = address.parse().map_err(|_| StartupError::Bind)?;
@@ -57,13 +57,22 @@ async fn serve() -> Result<(), StartupError> {
     let mode = env::var_os("BNC_MODE").unwrap_or_else(|| "mock".into());
     let address = env::var_os("BNC_LISTEN").unwrap_or_else(|| "127.0.0.1:8787".into());
     let addr = listen_address(&mode.to_string_lossy(), &address.to_string_lossy())?;
-    let name = env::var_os("BNC_SCENARIO").unwrap_or_else(|| "demo".into());
-    let scenario =
-        Scenario::try_from(name.to_string_lossy().as_ref()).map_err(|_| StartupError::Scenario)?;
     let listener = TcpListener::bind(addr).await?;
-    let collector = Collector::new(scenario)?;
+    let collector = match mode.to_str() {
+        Some("mock") => {
+            let name = env::var_os("BNC_SCENARIO").unwrap_or_else(|| "demo".into());
+            Collector::new(
+                Scenario::try_from(name.to_string_lossy().as_ref())
+                    .map_err(|_| StartupError::Scenario)?,
+            )?
+        }
+        Some("openwrt") => Collector::live(Mode::Openwrt).await?,
+        #[cfg(feature = "lab")]
+        Some("lab") => Collector::live(Mode::Lab).await?,
+        _ => return Err(StartupError::Mode),
+    };
     let app = api::with_snapshots(collector.subscribe());
-    tracing::info!(?scenario, "MOCK read-only controller at http://{addr}");
+    tracing::info!(?mode, "Read-only controller at http://{addr}");
     let (started, draining) = oneshot::channel();
     let server = axum::serve(listener, app).with_graceful_shutdown(async move {
         shutdown_signal().await;
@@ -174,10 +183,12 @@ mod tests {
     }
 
     #[test]
-    fn only_mock_and_exact_loopback_are_allowed() {
+    fn every_mode_requires_exact_loopback() {
         let local = "127.0.0.1:8787";
         assert!(listen_address("mock", local).is_ok());
-        for mode in ["openwrt", "linux-lab", "", "MOCK"] {
+        assert!(listen_address("openwrt", local).is_ok());
+        assert_eq!(listen_address("lab", local).is_ok(), cfg!(feature = "lab"));
+        for mode in ["linux-lab", "", "MOCK"] {
             assert!(listen_address(mode, local).is_err());
         }
         for addr in [
@@ -187,7 +198,9 @@ mod tests {
             "127.0.0.2:8787",
             "127.0.0.1:0",
         ] {
-            assert!(listen_address("mock", addr).is_err());
+            for mode in ["mock", "lab", "openwrt"] {
+                assert!(listen_address(mode, addr).is_err());
+            }
         }
     }
 }

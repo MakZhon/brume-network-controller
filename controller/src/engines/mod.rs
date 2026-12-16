@@ -14,22 +14,30 @@ pub trait EngineInspector {
 impl<R: CommandRunner> EngineInspector for Inspector<R> {
     fn nfqws2(&self) -> Engine {
         let processes = self.0.read(Input::Ps).and_then(processes);
-        let state = match processes.as_deref() {
-            Ok([]) => EngineState::Stopped,
-            Ok([_]) => EngineState::Running,
-            Ok(_) => EngineState::Multiple,
-            Err(_) => EngineState::Unknown,
-        };
-        Engine {
-            name: "nfqws2",
-            state,
-            processes: processes.into(),
-            version: self.version("nfqws2").into(),
-            lua_version: self.version("Lua").into(),
-            active_queue: Err(Unmeasured).into(),
-            last_exit: Err(Unmeasured).into(),
-            ownership: "external",
-        }
+        describe(processes, self.version("nfqws2"), self.version("Lua"))
+    }
+}
+
+pub(crate) fn describe(
+    processes: Reading<Vec<Process>>,
+    version: Reading<String>,
+    lua_version: Reading<String>,
+) -> Engine {
+    let state = match processes.as_deref() {
+        Ok([]) => EngineState::Stopped,
+        Ok([_]) => EngineState::Running,
+        Ok(_) => EngineState::Multiple,
+        Err(_) => EngineState::Unknown,
+    };
+    Engine {
+        name: "nfqws2",
+        state,
+        processes: processes.into(),
+        version: version.into(),
+        lua_version: lua_version.into(),
+        active_queue: Err(Unmeasured).into(),
+        last_exit: Err(Unmeasured).into(),
+        ownership: "external",
     }
 }
 

@@ -1,3 +1,5 @@
+import { parseLive, type LiveFrame } from './monitoring/contract.ts'
+
 export type Observation<T> =
   | { state: 'known'; value: T }
   | { state: 'unknown'; reason: 'missing' | 'malformed' | 'unsupported' | 'unmeasured' }
@@ -122,21 +124,32 @@ const validData = fields<Data>({
   })),
 })
 
-export async function loadStatus(scenario: Scenario): Promise<Snapshot> {
+async function request(path: string) {
   if (typeof location !== 'undefined' && location.hostname !== '127.0.0.1') {
     throw new Error('Откройте интерфейс на 127.0.0.1')
   }
-  const response = await fetch(`/api/v1/status?scenario=${scenario}`, {
+  const response = await fetch(path, {
     signal: AbortSignal.timeout(6000),
     cache: 'no-store',
     redirect: 'error',
   })
   if (!response.ok) throw new Error(`API: HTTP ${response.status}`)
-  const snapshot = await response.json()
+  return response.json()
+}
+function mock(snapshot: Snapshot, scenario: Scenario): Snapshot {
   if (snapshot?.api_version !== 'v1' || snapshot.source !== 'mock'
     || snapshot.freshness !== 'fixture' || snapshot.scenario !== scenario
     || !natural(snapshot.timestamp) || !validData(snapshot.data)) {
     throw new Error('Ожидался mock-снимок API v1')
   }
   return snapshot
+}
+
+export async function loadStatus(scenario: Scenario): Promise<Snapshot> {
+  return mock(await request(`/api/v1/status?scenario=${scenario}`), scenario)
+}
+
+export async function current(): Promise<LiveFrame | Snapshot> {
+  const data = await request('/api/v1/status')
+  return data?.source === 'mock' ? mock(data, 'running') : parseLive(data)
 }

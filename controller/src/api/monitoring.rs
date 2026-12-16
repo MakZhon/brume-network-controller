@@ -45,7 +45,7 @@ struct Envelope<'a, T> {
     run_id: &'a str,
     snapshot_id: u64,
     at_s: u64,
-    scenario: Scenario,
+    scenario: Option<Scenario>,
     finished: bool,
     data: T,
 }
@@ -53,7 +53,7 @@ struct Envelope<'a, T> {
 fn reply<T: Serialize>(run_id: &str, view: &Published, data: T) -> Response {
     let body = Envelope {
         api_version: "v1",
-        source: "mock",
+        source: view.source(),
         run_id,
         snapshot_id: view.snapshot_id,
         scenario: view.scenario,
@@ -87,7 +87,7 @@ type Params<T> = Result<Query<T>, QueryRejection>;
 fn read<T>(state: &AppState, query: Params<T>) -> Result<(Arc<Published>, T), ApiError> {
     // Drop the watch borrow before building or serializing any response.
     let view = Arc::clone(&state.snapshots.borrow());
-    let Query(params) = query.map_err(|_| ApiError::Query(view.snapshot_id))?;
+    let Query(params) = query.map_err(|_| ApiError::Query(view.snapshot_id, view.source()))?;
     Ok((view, params))
 }
 
@@ -101,12 +101,16 @@ pub(super) async fn checks(
     query: Params<Empty>,
 ) -> Result<Response, ApiError> {
     let (view, _) = read(&state, query)?;
-    let checks = view.scenario.check_catalog().checks().collect();
+    let checks = view
+        .scenario
+        .map_or(crate::health::Catalog::File, Scenario::check_catalog)
+        .checks()
+        .collect();
     Ok(reply(&state.run_id, &view, Checks { checks }))
 }
 
 #[derive(Serialize)]
-struct Health<'a> {
+pub(super) struct Health<'a> {
     accepted_cycles: u64,
     ignored_cycles: u64,
     stale_after_s: u64,
@@ -127,6 +131,10 @@ pub(super) async fn health(
     query: Params<Empty>,
 ) -> Result<Response, ApiError> {
     let (view, _) = read(&state, query)?;
+    Ok(reply(&state.run_id, &view, summary(&view)))
+}
+
+pub(super) fn summary(view: &Published) -> Health<'_> {
     let streams = view
         .health
         .streams
@@ -143,16 +151,12 @@ pub(super) async fn health(
             series: &stream.series,
         })
         .collect();
-    Ok(reply(
-        &state.run_id,
-        &view,
-        Health {
-            accepted_cycles: view.health.accepted_cycles,
-            ignored_cycles: view.health.ignored_cycles,
-            stale_after_s: POLICY.stale_after_s,
-            streams,
-        },
-    ))
+    Health {
+        accepted_cycles: view.health.accepted_cycles,
+        ignored_cycles: view.health.ignored_cycles,
+        stale_after_s: POLICY.stale_after_s,
+        streams,
+    }
 }
 
 pub(super) async fn incidents(

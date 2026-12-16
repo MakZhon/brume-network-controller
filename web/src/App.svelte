@@ -4,7 +4,9 @@
     AlertCircle, ChevronDown, FlaskConical, History, LayoutDashboard,
     LockKeyhole, RefreshCw, Server, Clock3, LoaderCircle, Activity,
   } from '@lucide/svelte'
-  import { loadStatus, scenarios, type Scenario, type Snapshot } from './api'
+  import { current, loadStatus, scenarios, type Scenario, type Snapshot } from './api'
+  import type { LiveFrame } from './monitoring/contract'
+  import Live from './Live.svelte'
   import { engineLabel, queueLabel, time } from './display'
   import Overview from './Overview.svelte'
   import System from './System.svelte'
@@ -20,25 +22,42 @@
   let tab = $state(0)
   let scenario = $state<Scenario>('running')
   let snapshot = $state<Snapshot>()
+  let live = $state<LiveFrame>()
   let loading = $state(false)
   let error = $state('')
 
   async function refresh() {
     if (loading) return
     loading = true
-    error = ''
     if (scenario !== snapshot?.scenario) snapshot = undefined
     try {
-      snapshot = await loadStatus(scenario)
+      const data = !snapshot && scenario === 'running' ? await current() : await loadStatus(scenario)
+      if (live && live.source !== data.source) throw new Error('Источник изменился')
+      error = ''
+      if (data.source === 'mock') {
+        live = undefined
+        snapshot = data
+      } else {
+        live = data
+        snapshot = undefined
+      }
     } catch {
-      error = 'Не удалось получить mock-снимок. Проверьте локальный API на 127.0.0.1 и повторите запрос.'
+      error = 'Не удалось получить снимок. Проверьте локальный API на 127.0.0.1 и повторите запрос.'
     } finally {
       loading = false
     }
   }
 
-  onMount(() => { void refresh() })
+  onMount(() => {
+    void refresh()
+    const timer = setInterval(() => { if (!snapshot) void refresh() }, 1500)
+    return () => clearInterval(timer)
+  })
 </script>
+
+<svelte:head>
+  <title>Brume Network Controller{live ? live.source === 'lab' ? ' · Loopback' : ' · OpenWrt' : snapshot ? ' · MOCK' : ''}</title>
+</svelte:head>
 
 <header>
   <div class="container header-content">
@@ -61,7 +80,11 @@
     </nav>
     <div class="mode">
       <span class="lock"><LockKeyhole size={15} />Только чтение</span>
-      {#if tab === 1}
+      {#if live}
+        <span class="mock">{live.source === 'lab' ? 'Локальный стенд' : 'OpenWrt'}</span>
+      {:else if !snapshot}
+        <span>Подключение…</span>
+      {:else if tab === 1}
         <span class="mock"><FlaskConical size={16}/> MOCK</span>
       {:else}
         <label class="mock">
@@ -79,7 +102,9 @@
 </header>
 
 <main class="container">
-  {#if tab === 1}
+  {#if live}
+    <Live frame={live} {tab} {error} {loading} {refresh}/>
+  {:else if tab === 1 && snapshot}
     <Availability />
   {:else}
     {@render statusPage()}

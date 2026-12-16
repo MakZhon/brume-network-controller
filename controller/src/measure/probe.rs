@@ -1,13 +1,13 @@
-//! One request on a test-owned socket. No URL resolver or connection pool.
+//! One bounded request to an explicitly selected address. No URL resolver or connection pool.
 use super::{
     attempt::{Attempt, Limits},
     driver, tls,
 };
+use crate::health::{Failure, Measurement, Outcome, Protocol};
 use axum::{
     body::{Body, Bytes},
     http::{Request, StatusCode, Version, header::HOST},
 };
-use brume_controller::health::{Failure, Measurement, Outcome, Protocol};
 use futures_util::{Stream, StreamExt, future::Either, stream};
 use http_body_util::BodyExt;
 use hyper::client::conn::{http1, http2};
@@ -15,16 +15,15 @@ use hyper_util::rt::TokioIo;
 use rustls::{
     AlertDescription, CertificateError, Error as TlsError, ProtocolVersion, pki_types::ServerName,
 };
-use std::{
-    error::Error,
-    net::{Ipv4Addr, SocketAddr},
-};
+use std::{error::Error, net::SocketAddr};
 use tokio::{
     io::{AsyncRead, AsyncWrite},
-    net::{TcpListener, TcpStream},
+    net::TcpStream,
     sync::oneshot,
     time::{Duration, Instant, timeout_at},
 };
+#[cfg(any(test, feature = "lab"))]
+use {std::net::Ipv4Addr, tokio::net::TcpListener};
 
 pub const MEDIA_SIZE: usize = 256 * 1024;
 const SMALL_LIMIT: usize = 1024;
@@ -36,14 +35,20 @@ const TLS_TOTAL: Duration = Duration::from_millis(1300);
 
 #[derive(Clone, Copy)]
 pub enum Transport<'a> {
+    #[cfg(any(test, feature = "lab"))]
     PlainTcp,
+    Https(&'a str, &'a tokio_rustls::TlsConnector, tls::Http),
+    #[cfg(any(test, feature = "lab"))]
     TlsTcp(&'a tls::Lab),
 }
 
 impl Transport<'_> {
     pub fn http(self) -> tls::Http {
         match self {
+            #[cfg(any(test, feature = "lab"))]
             Self::PlainTcp => tls::Http::H1,
+            Self::Https(_, _, http) => http,
+            #[cfg(any(test, feature = "lab"))]
             Self::TlsTcp(lab) => lab.http,
         }
     }
@@ -58,7 +63,9 @@ pub fn reference(offset: usize) -> u8 {
 pub enum Target {
     ControlA,
     ControlB,
+    #[cfg(any(test, feature = "lab"))]
     Page,
+    #[cfg(any(test, feature = "lab"))]
     Api,
     Media,
 }
@@ -68,7 +75,9 @@ impl Target {
         match self {
             Self::ControlA => "/control/a",
             Self::ControlB => "/control/b",
+            #[cfg(any(test, feature = "lab"))]
             Self::Page => "/page",
+            #[cfg(any(test, feature = "lab"))]
             Self::Api => "/api",
             Self::Media => "/media",
         }
@@ -277,8 +286,11 @@ pub struct Budget {
 }
 
 impl Budget {
-    fn new(transport: Transport<'_>) -> Self {
-        let plain = matches!(transport, Transport::PlainTcp);
+    fn new(_transport: Transport<'_>) -> Self {
+        #[cfg(any(test, feature = "lab"))]
+        let plain = matches!(_transport, Transport::PlainTcp);
+        #[cfg(not(any(test, feature = "lab")))]
+        let plain = false;
         Self {
             plain,
             ..Self::phased(if plain { TOTAL } else { TLS_TOTAL })
@@ -349,6 +361,7 @@ impl Budget {
 }
 
 // Borrow the listener until the request ends. Only its actual bound port is valid.
+#[cfg(any(test, feature = "lab"))]
 pub async fn read(
     listener: &TcpListener,
     requested: SocketAddr,
@@ -362,6 +375,7 @@ pub async fn read(
     .await
 }
 
+#[cfg(any(test, feature = "lab"))]
 pub async fn read_scoped(
     listener: &TcpListener,
     requested: SocketAddr,
@@ -386,6 +400,7 @@ pub async fn read_scoped(
     }
 }
 
+#[cfg(any(test, feature = "lab"))]
 pub(super) async fn read_limited(
     listener: &TcpListener,
     requested: SocketAddr,
@@ -399,20 +414,33 @@ pub(super) async fn read_limited(
     if requested != bound || bound.ip() != Ipv4Addr::LOCALHOST {
         return None;
     }
+    let transport = match transport {
+        Transport::TlsTcp(lab) => Transport::Https(tls::NAME, &lab.client, lab.http),
+        plain => plain,
+    };
+    Some(request(bound, target, transport, first_block, exec, limits).await)
+}
+
+pub(super) async fn request(
+    bound: SocketAddr,
+    target: Target,
+    transport: Transport<'_>,
+    first_block: oneshot::Sender<()>,
+    exec: driver::Scoped,
+    limits: Limits,
+) -> Attempt {
     let budget = Budget::new(transport);
-    Some(
-        limits
-            .observe(
-                budget,
-                target,
-                transport.http().version(),
-                first_block,
-                async |progress, signal| {
-                    exchange(bound, target, transport, budget, progress, signal, exec).await
-                },
-            )
-            .await,
-    )
+    limits
+        .observe(
+            budget,
+            target,
+            transport.http().version(),
+            first_block,
+            async |progress, signal| {
+                exchange(bound, target, transport, budget, progress, signal, exec).await
+            },
+        )
+        .await
 }
 
 async fn exchange(
@@ -435,6 +463,7 @@ async fn exchange(
     let socket = socket?.map_err(|_| Problem::Connect)?;
     progress.tcp_connected = true;
     match transport {
+        #[cfg(any(test, feature = "lab"))]
         Transport::PlainTcp => {
             http(
                 socket,
@@ -447,15 +476,19 @@ async fn exchange(
             )
             .await
         }
+        #[cfg(any(test, feature = "lab"))]
         Transport::TlsTcp(lab) => {
+            unreachable!("lab client normalized before exchange: {:?}", lab.http)
+        }
+        Transport::Https(hostname, connector, http_kind) => {
             progress.phase = Phase::Tls;
-            let name = ServerName::try_from(tls::NAME).unwrap();
+            let name = ServerName::try_from(hostname.to_owned()).map_err(|_| Problem::WrongName)?;
             let start = Instant::now();
             let negotiated = budget
                 .before(
                     start + HANDSHAKE,
                     Problem::TlsTimeout,
-                    lab.client.connect(name, socket),
+                    connector.connect(name, socket),
                 )
                 .await;
             progress.tls = Some(start.elapsed());
@@ -467,10 +500,10 @@ async fn exchange(
                 .map(|p| String::from_utf8_lossy(p).into_owned());
             match session.alpn_protocol() {
                 None => return Err(Problem::MissingAlpn),
-                Some(selected) if selected == lab.http.alpn() => {}
+                Some(selected) if selected == http_kind.alpn() => {}
                 Some(_) => return Err(Problem::NoCommonAlpn),
             }
-            let host = format!("{}:{}", tls::NAME, bound.port());
+            let host = format!("{hostname}:{}", bound.port());
             http(stream, host, target, budget, progress, first_block, exec).await
         }
     }
@@ -492,7 +525,10 @@ async fn http(
     // Both driver setup and the response share one absolute header deadline.
     let setup = async {
         if progress.requested == Version::HTTP_2 {
-            let (mut sender, connection) = http2::handshake(exec, io).await?;
+            let (mut sender, connection) = http2::Builder::new(exec)
+                .max_header_list_size(16 * 1024)
+                .handshake(io)
+                .await?;
             let request = Request::get(format!("https://{host}{}", target.path()))
                 .version(Version::HTTP_2)
                 .body(Body::empty())
@@ -629,9 +665,11 @@ pub async fn consume(
     let valid = match target {
         Target::ControlA => small == b"control-a",
         Target::ControlB => small == b"control-b",
+        #[cfg(any(test, feature = "lab"))]
         Target::Page => {
             std::str::from_utf8(&small).is_ok_and(|s| s.contains("<h1>lab_loopback</h1>"))
         }
+        #[cfg(any(test, feature = "lab"))]
         Target::Api => serde_json::from_slice::<serde_json::Value>(&small)
             .is_ok_and(|v| v == serde_json::json!({"lab": true})),
         Target::Media => {
@@ -675,6 +713,7 @@ async fn ready_tls_phases_cannot_win_at_the_deadline() {
 
 // Hold the reader while time advances, then make a frame ready *before*
 // polling it again. A runnable task may wait this long for the executor.
+#[cfg(test)]
 async fn buffered(parts: &[(u64, &'static [u8])]) -> (Result<(), Problem>, usize) {
     use futures_util::{FutureExt, stream};
     use std::convert::Infallible;

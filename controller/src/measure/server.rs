@@ -35,6 +35,10 @@ pub const BLOCK: usize = 8192;
 pub const WATCHDOG: Duration = Duration::from_secs(4);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(
+    dead_code,
+    reason = "Negative cases exercised in the integration target"
+)]
 pub enum Mode {
     Normal,
     Stub,
@@ -198,6 +202,7 @@ async fn serve_scoped(
     let bound = listener.local_addr().unwrap();
     let http = transport.http();
     let host = match transport {
+        Transport::Https(..) => unreachable!(),
         Transport::PlainTcp => bound.to_string(),
         Transport::TlsTcp(_) => format!("{}:{}", tls::NAME, bound.port()),
     };
@@ -231,6 +236,7 @@ async fn serve_scoped(
         socket.set_zero_linger().unwrap();
     }
     match transport {
+        Transport::Https(..) => unreachable!(),
         Transport::PlainTcp => {
             assert_ne!(mode, Mode::CloseAfterHello);
             serve_http(&mut socket, router, mode, release).await;
@@ -364,6 +370,7 @@ pub async fn via(
         .await
         .expect("stuck test exchange");
     let report = report.expect("bound address");
+    #[cfg(test)]
     println!("{mode:?}: {report:?}, handler_calls={calls}");
     // Each fixture either stops before HTTP or reaches exactly one handler
     // (even NoHeaders, where waiting for the response times out).

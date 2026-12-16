@@ -1,8 +1,8 @@
 # M2D.2C · HTTP/3 через QUIC на loopback
 
 [Задание](OPENCODE_M2D_2C.md) · [Модель M2](BNC_M2.md) · [H2](M2D_2B.md) ·
-[Клиент](../controller/tests/m2d_loopback/quic.rs) ·
-[Сервер и проверки](../controller/tests/m2d_loopback/h3_tests.rs)
+[Клиент](../controller/src/measure/quic.rs) ·
+[Сервер](../controller/src/measure/h3_peer.rs) · [Проверки](../controller/tests/m2d_loopback/h3_tests.rs)
 
 Стенд запускается только в интеграционной цели `m2d_loopback`. Одна попытка
 создаёт два новых UDP-сокета на `127.0.0.1:0`, одно соединение и один GET.

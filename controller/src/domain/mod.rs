@@ -6,17 +6,21 @@ use thiserror::Error;
 pub enum InspectError {
     #[error("missing command or input")]
     Missing,
-    #[error("malformed fixture")]
+    #[error("malformed input")]
     Malformed,
     #[error("unsupported backend or schema")]
     Unsupported,
     #[error("not measured")]
     Unmeasured,
+    #[error("access denied")]
+    Denied,
+    #[error("read timed out or exceeded size limit")]
+    Limit,
 }
 
 pub type Reading<T> = Result<T, InspectError>;
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, PartialEq, Eq)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum Observation<T> {
     Known { value: T },
@@ -32,7 +36,7 @@ impl<T> From<Reading<T>> for Observation<T> {
     }
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Platform {
     pub schema_version: u8,
@@ -53,13 +57,13 @@ pub struct Platform {
     pub release_sha256: String,
 }
 
-#[derive(Debug, Serialize, PartialEq)]
+#[derive(Debug, Serialize, PartialEq, Eq)]
 pub struct Memory {
     pub total_kib: u64,
     pub used_kib: u64,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, PartialEq, Eq)]
 pub struct System {
     pub platform: Observation<Platform>,
     pub cpu_percent: Observation<u8>,
@@ -67,9 +71,10 @@ pub struct System {
     pub uptime_seconds: Observation<u64>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, PartialEq, Eq)]
 pub struct Process {
     pub pid: u32,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub argv: Vec<String>,
 }
 
@@ -82,7 +87,7 @@ pub enum EngineState {
     Unknown,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, PartialEq, Eq)]
 pub struct Engine {
     pub name: &'static str,
     pub state: EngineState,
@@ -94,7 +99,7 @@ pub struct Engine {
     pub ownership: &'static str,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, PartialEq, Eq)]
 pub struct Rule {
     pub protocol: String,
     pub packets: u64,
@@ -109,7 +114,7 @@ pub enum QueueState {
     Unknown,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, PartialEq, Eq)]
 pub struct Firewall {
     pub backend: Observation<String>,
     pub queue: u16,

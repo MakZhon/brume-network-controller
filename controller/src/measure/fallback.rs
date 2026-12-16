@@ -1,20 +1,34 @@
 //! Two strict probes; only a sequential download has an aggregate result.
+#[cfg(test)]
+use super::probe::Reading;
+#[cfg(any(test, feature = "lab"))]
 use super::{
-    attempt::{Attempt, Limits, Stop},
-    h3_tests::{self, Fixture},
-    probe::{Problem, Reading, Target},
+    attempt::Limits,
+    h3_peer::{self, Fixture},
     server::{self, Mode, WATCHDOG},
     tls::{Case, Http, Lab},
 };
+use super::{
+    attempt::{Attempt, Stop},
+    probe::{Problem, Target},
+};
+#[cfg(test)]
+use crate::health::{CheckId, Cycle, ServiceId};
 use axum::http::Version;
-use brume_controller::health::{CheckId, Cycle, ServiceId};
-use std::{collections::btree_map::Entry, io::ErrorKind};
-use tokio::time::{Duration, Instant, timeout};
+#[cfg(test)]
+use std::collections::btree_map::Entry;
+#[cfg(any(test, feature = "lab"))]
+use std::io::ErrorKind;
+#[cfg(any(test, feature = "lab"))]
+use tokio::time::timeout;
+use tokio::time::{Duration, Instant};
 
 pub(super) const TOTAL: Duration = Duration::from_secs(2);
 
+#[cfg(any(test, feature = "lab"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Plan {
+    #[allow(dead_code, reason = "Used by the standalone comparison tests")]
     Compare,
     Fallback,
 }
@@ -103,6 +117,7 @@ impl Report {
     }
 }
 
+#[cfg(any(test, feature = "lab"))]
 pub(super) struct Experiment {
     pub target: Target,
     pub h3: Fixture,
@@ -112,6 +127,7 @@ pub(super) struct Experiment {
     pub cancel: Option<Version>,
 }
 
+#[cfg(any(test, feature = "lab"))]
 impl Experiment {
     pub fn new(target: Target, h3: Fixture, h2: Mode) -> Self {
         Self {
@@ -134,7 +150,7 @@ impl Experiment {
         let start = Instant::now();
         let by = (plan == Plan::Fallback).then_some(start + TOTAL);
         let mut starts = vec![(Version::HTTP_3, self.target)];
-        let (port, h3) = h3_tests::exchange(
+        let (port, h3) = h3_peer::exchange(
             self.quic_trust,
             self.target,
             self.h3,
@@ -191,13 +207,14 @@ impl Experiment {
             starts,
             elapsed: start.elapsed(),
         };
+        #[cfg(test)]
         println!("{plan:?} {report:?} download={:?}", report.download());
         report
     }
 }
 
 // Even constructing the TCP lab is lazy. The closure can be invoked only once.
-async fn second(
+pub(super) async fn second(
     h3: &Attempt,
     by: Option<Instant>,
     launch: impl AsyncFnOnce(Option<Instant>) -> Attempt,
@@ -210,6 +227,8 @@ async fn second(
     (decision, h2)
 }
 
+#[cfg(test)]
+#[allow(dead_code, reason = "M2D.2D catalog adapter in the integration target")]
 pub(super) fn insert(cycle: &mut Cycle, r: &Reading) {
     use CheckId::*;
     let key = match (r.target, r.progress.requested) {
@@ -229,6 +248,8 @@ pub(super) fn insert(cycle: &mut Cycle, r: &Reading) {
     }
 }
 
+#[cfg(test)]
+#[allow(dead_code, reason = "M2D.2D catalog adapter in the integration target")]
 pub(super) fn assemble(mut cycle: Cycle, reports: &[&Report]) -> Option<Cycle> {
     for r in reports {
         for attempt in std::iter::once(&r.h3).chain(&r.h2) {

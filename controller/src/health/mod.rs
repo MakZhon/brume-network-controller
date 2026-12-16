@@ -150,6 +150,16 @@ impl Measurement {
             && let Some(expected) = series.definition().and_then(|d| d.expected_protocol)
             && !actual.satisfies(expected)
         {
+            // Before response headers a strict H2 attempt may confirm only TCP.
+            // Retain that raw evidence and count the failure of the attempt.
+            // A successful TCP exchange alone can never confirm H2 recovery.
+            if expected == Protocol::Http2
+                && actual == Protocol::Tcp
+                && matches!(self.outcome, Outcome::Fail(_))
+                && self.http_code.is_none()
+            {
+                return self.outcome;
+            }
             return Outcome::Unknown(UnknownReason::ProtocolMismatch);
         }
         self.outcome

@@ -7,6 +7,7 @@ use std::collections::BTreeSet;
 pub enum ServiceId {
     Youtube,
     Discord,
+    File,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -166,19 +167,37 @@ pub(super) static CHECKS: &[Check] = &[
         "bidirectional_audio",
         None,
     ),
+    service(
+        ServiceId::File,
+        VideoTcp,
+        "file_h2",
+        "file",
+        "media_download",
+        Some(Protocol::Http2),
+    ),
+    service(
+        ServiceId::File,
+        VideoQuic,
+        "file_h3",
+        "file",
+        "media_download",
+        Some(Http3),
+    ),
 ];
 
 #[derive(Debug, Clone, Copy)]
 pub enum Catalog {
     Youtube,
     MultiService,
+    File,
 }
 
 impl Catalog {
     pub fn checks(self) -> impl Iterator<Item = &'static Check> {
         CHECKS.iter().filter(move |check| match self {
             Self::Youtube => matches!(check.service_id, None | Some(Youtube)),
-            Self::MultiService => true,
+            Self::MultiService => check.service_id != Some(ServiceId::File),
+            Self::File => matches!(check.service_id, None | Some(ServiceId::File)),
         })
     }
 }

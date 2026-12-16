@@ -10,7 +10,8 @@
 
 ## Границы эксперимента
 
-Код живёт только в интеграционной цели `m2d_loopback`. Каждый запрос идёт
+На этапе M2D.2D код жил только в интеграционной цели `m2d_loopback`;
+[M2D.3](M2D_3.md) вынес общие модули в `controller/src/measure`. Каждый запрос теста идёт
 на собственный `127.0.0.1:0` после выделения порта. `Pair::read` и
 `probe::read_limited` сверяют IP и полный адрес назначения с `local_addr()`
 перед соединением. Серверы проверяют GET, HTTPS authority с фактическим
@@ -19,7 +20,7 @@
 `Youtube` не задаёт адрес. `lab.test` используется в SNI, SAN и authority;
 сертификаты и доверенные корни временные, в памяти.
 
-Два режима [стенда](../controller/tests/m2d_loopback/fallback.rs):
+Два режима [стенда](../controller/src/measure/fallback.rs):
 
 * `Compare` последовательно запускает два независимых строгих измерителя
   для одной цели. Нет общего результата загрузки. Проверены все сочетания
@@ -102,7 +103,7 @@ CA на H2 вход в H2 один, вызовов HTTP-обработчика �
   зависят от планирования. У H3 остался `Fail(Timeout)`, у H2 —
   `Unknown(Missing)`, несмотря на локально видимые заголовки и часть тела.
 
-[Limits::observe](../controller/tests/m2d_loopback/attempt.rs) владеет
+[Limits::observe](../controller/src/measure/attempt.rs) владеет
 `Progress`, а async-замыкание измерителя заимствует его как `&mut`.
 При выходе из `tokio::select!` уничтожается future чтения; уже наблюдавшиеся
 поля остаются. `Attempt::Finished(Reading)` допускает `measurement()`,

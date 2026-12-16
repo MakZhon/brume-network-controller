@@ -29,7 +29,7 @@ const check = shape({
   series: text, service_id: nullable(text), check_id: text,
   capability: text, probe_kind: text, expected_protocol: protocol,
 })
-const key = shape({ probe_id: text, path: oneOf('forward', 'output'), family: oneOf('v4', 'v6') })
+const key = shape({ probe_id: text, path: oneOf('forward', 'output', 'loopback'), family: oneOf('v4', 'v6') })
 const stamp = shape({ seq: positive, observed_at: uint, received_at: uint })
 const id = shape({ stream: key, revision: positive, series: text, opened_seq: positive })
 const resultFields = shape({
@@ -156,6 +156,107 @@ function consistentRow(row: Row, stale: boolean, network: boolean) {
     && status === (network ? 'network_outage' : 'degraded')
 }
 
+// Live pages consume one atomic publication. Do not weaken the mock envelope.
+const unknown = shape({
+  state: oneOf('unknown'), reason: oneOf('missing', 'unsupported', 'malformed', 'unmeasured', 'denied', 'limit'),
+})
+const observed = <T>(valid: Guard<T>) => {
+  const known = shape({ state: oneOf('known'), value: valid })
+  return (v: unknown): v is Value<typeof known> | Value<typeof unknown> => known(v) || unknown(v)
+}
+const bool = (v: unknown): v is boolean => typeof v === 'boolean'
+const memory = shape({ total_kib: positive, used_kib: uint })
+const device = shape({
+  source: oneOf('linux', 'openwrt'), model: observed(text), os: observed(text),
+  default_route: observed(text), interfaces: observed(list(text)),
+  system: shape({
+    cpu_percent: observed((v): v is number => uint(v) && v <= 100),
+    memory: observed((v): v is Value<typeof memory> => memory(v) && v.used_kib <= v.total_kib),
+    uptime_seconds: observed(uint),
+  }),
+  engine: shape({
+    name: oneOf('nfqws2'), state: oneOf('running', 'stopped', 'multiple', 'unknown'),
+    processes: observed(list(shape({ pid: positive }))),
+  }),
+  args: observed(bool), profiles: observed(list(list(oneOf('TCP', 'UDP')))),
+  listener: observed(bool),
+  firewall: shape({
+    state: oneOf('unknown', 'present', 'absent'), queue: (v): v is 200 => v === 200,
+    backend: observed(text), rules: observed(list(shape({ protocol: oneOf('tcp', 'udp'), packets: uint, bytes: uint }))),
+  }),
+})
+const transfer = shape({
+  result: oneOf('received', 'failed', 'budget_expired', 'unknown'),
+  protocol: nullable(oneOf('http2', 'http3')), bytes: nullable(positive),
+  h3: text, h2: nullable(text), controls: list(text), attempts: positive, elapsed_ms: uint,
+})
+const liveMode = oneOf('lab', 'openwrt')
+const liveFrame = shape({
+  api_version: oneOf('v1'), source: liveMode, run_id: text, snapshot_id: positive, at_s: uint,
+  device_source: nullable(oneOf('linux', 'openwrt')), device_at_s: nullable(uint),
+  data: shape({
+    live: shape({
+      mode: liveMode, timestamp: uint, device: nullable(device), device_at_s: nullable(uint),
+      transfer: nullable(transfer), network_error: nullable(oneOf('not_configured', 'profile_unavailable',
+        'invalid_profile', 'invalid_target', 'invalid_ca', 'unsupported_tls', 'unsupported_h3',
+        'udp_unavailable', 'interrupted', 'watchdog', 'probe_error')),
+    }),
+    health, incidents: history,
+  }),
+})
+export type LiveFrame = Value<typeof liveFrame>
+export function parseLive(input: unknown): LiveFrame {
+  requireValid(liveFrame(input))
+  const { live, health: state, incidents } = input.data
+  const lab = input.source === 'lab'
+  requireValid(input.source === live.mode && state.streams.length === 1
+    && input.device_source === (live.device?.source ?? null) && input.device_at_s === live.device_at_s
+    && (!lab || !live.device || live.device.source === 'linux')
+    && (live.device === null) === (live.device_at_s === null)
+    && (live.device_at_s === null || live.device_at_s <= input.at_s))
+  const stream = state.streams[0]
+  requireValid(stream.key.path === (lab ? 'loopback' : 'output') && stream.key.family === 'v4'
+    && stream.key.probe_id === (lab ? 'lab_loopback' : 'router_file')
+    && (stream.last === null) === (stream.freshness === 'unknown')
+    && Object.keys(stream.series).length === 3)
+  const stale = stream.freshness === 'stale'
+  const active = new Set(incidents.active.map(e => incidentKey(e.id)))
+  requireValid(active.size === incidents.active.length && incidents.active.every(e =>
+    e.seq === e.id.opened_seq && e.at_s <= input.at_s))
+  if (stream.last) requireValid(stream.last.received_at <= input.at_s &&
+    stale === (input.at_s - stream.last.received_at >= state.stale_after_s))
+  for (const name of ['network', 'file_h3', 'file_h2']) {
+    const r = stream.series[name]
+    requireValid(r && consistentRow(r, stale, name === 'network') && r.latest?.stamp.seq === stream.last?.seq)
+    if (r.latest) requireValid(('controls' in r.latest.raw) === (name === 'network'))
+    if (r.active) requireValid(r.active.series === name && streamKey(r.active.stream) === streamKey(stream.key)
+      && r.active.revision === stream.revision && active.delete(incidentKey(r.active)))
+  }
+  requireValid(!active.size)
+  for (const { opened, closed } of incidents.completed) {
+    requireValid(incidentKey(opened.id) === incidentKey(closed.id)
+      && streamKey(opened.id.stream) === streamKey(stream.key) && Object.hasOwn(stream.series, opened.id.series)
+      && closed.change.event === 'recovered' && opened.at_s <= closed.at_s && closed.at_s <= input.at_s)
+  }
+  const t = live.transfer
+  if (t) {
+    requireValid(stream.last && !live.network_error && t.controls.length === 2 && t.attempts === (t.h2 === null ? 1 : 2)
+      && (t.h2 === null || t.h3 !== 'OK'))
+    for (const [series, status] of [['file_h3', t.h3], ['file_h2', t.h2]] as const) {
+      const raw = stream.series[series].latest?.raw
+      requireValid(raw && 'service' in raw && (raw.service?.outcome === 'pass') === (status === 'OK')
+        && (status !== null || !raw.service))
+    }
+    if (t.result === 'received') {
+      requireValid(t.protocol && t.bytes && (t.protocol === 'http3' ? t.h3 === 'OK' && t.h2 === null : t.h2 === 'OK'))
+      const raw = stream.series[t.protocol === 'http3' ? 'file_h3' : 'file_h2'].latest?.raw
+      requireValid(raw && 'service' in raw && raw.service?.outcome === 'pass'
+        && raw.service.observed_protocol === t.protocol && raw.service.media_bytes === t.bytes)
+    } else requireValid(t.protocol === null && t.bytes === null && t.h3 !== 'OK' && t.h2 !== 'OK')
+  }
+  return input
+}
+
 export function combine(responses: unknown[], period: Period): Frame {
   requireValid(responses.length === 4 && responses.every(envelope))
   const { api_version, source, run_id, snapshot_id, scenario, at_s, finished } = responses[0]
@@ -182,6 +283,7 @@ export function combine(responses: unknown[], period: Period): Frame {
   const matches = (s: Sample, c: Check) => s.stamp.received_at <= at_s
     && ('controls' in s.raw) === (c.service_id === null)
   for (const stream of state.streams) {
+    requireValid(stream.key.path !== 'loopback')
     const k = streamKey(stream.key)
     const stats = byKey.get(k)
     requireValid(!streams.has(k) && stats?.revision === stream.revision

@@ -1,3 +1,4 @@
+pub mod device;
 mod fixtures;
 mod parse;
 

@@ -1,10 +1,10 @@
 //! M2D: local HTTP/1.1, HTTP/2 and HTTP/3 bytes, not playback.
 //! Run with `cargo test --locked --test m2d_loopback -- --nocapture` in controller/.
-#[path = "m2d_loopback/attempt.rs"]
+#[path = "../src/measure/attempt.rs"]
 mod attempt;
-#[path = "m2d_loopback/driver.rs"]
+#[path = "../src/measure/driver.rs"]
 mod driver;
-#[path = "m2d_loopback/fallback.rs"]
+#[path = "../src/measure/fallback.rs"]
 mod fallback;
 #[path = "m2d_loopback/fallback_tests.rs"]
 mod fallback_tests;
@@ -12,17 +12,20 @@ mod fallback_tests;
 mod h2_tests;
 #[path = "m2d_loopback/h3_tests.rs"]
 mod h3_tests;
-#[path = "m2d_loopback/probe.rs"]
+#[path = "../src/measure/probe.rs"]
 mod probe;
-#[path = "m2d_loopback/quic.rs"]
+#[path = "../src/measure/quic.rs"]
 mod quic;
-#[path = "m2d_loopback/server.rs"]
+#[path = "../src/measure/server.rs"]
 mod server;
-#[path = "m2d_loopback/tls.rs"]
+#[path = "../src/measure/tls.rs"]
 mod tls;
 #[path = "m2d_loopback/tls_tests.rs"]
 mod tls_tests;
 
+#[path = "../src/measure/h3_peer.rs"]
+mod h3_peer;
+use brume_controller::health;
 use brume_controller::{
     collector::{PERIOD_S, POLICY},
     health::{

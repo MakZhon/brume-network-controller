@@ -1,22 +1,31 @@
 # Also find the optional per-user WSL toolchains described in the README.
-export PATH := $(PATH):$(HOME)/.cargo/bin:$(HOME)/.local/node22/bin
+export PATH := $(PATH):$(HOME)/.cargo/bin:$(HOME)/.local/node22/bin:$(HOME)/.local/bin
 CARGO_MANIFEST := --manifest-path controller/Cargo.toml
 
-.PHONY: dev test lint build web-build
+.PHONY: dev lab brume test lint build web-build
 
 dev: web-build
-	cargo run $(CARGO_MANIFEST) --locked --features dashboard
+	BNC_MODE=mock cargo run $(CARGO_MANIFEST) --locked --features dashboard
+
+lab: web-build
+	BNC_MODE=lab cargo run $(CARGO_MANIFEST) --locked --features dashboard,lab
+
+brume: web-build
+	CC_aarch64_unknown_linux_musl="$(CURDIR)/scripts/zig-cc" \
+	AR_aarch64_unknown_linux_musl="$(CURDIR)/scripts/zig-ar" \
+	cargo rustc $(CARGO_MANIFEST) --locked --release --features dashboard --target aarch64-unknown-linux-musl \
+		--bin brume-controller -- -C linker=rust-lld
 
 web-build:
 	npm --prefix web run build
 
 test:
-	cargo test $(CARGO_MANIFEST) --locked
+	cargo test $(CARGO_MANIFEST) --locked --features lab
 	npm --prefix web test
 
 lint:
 	cargo fmt $(CARGO_MANIFEST) --check
-	cargo clippy $(CARGO_MANIFEST) --locked --all-targets -- -D warnings
+	cargo clippy $(CARGO_MANIFEST) --locked --features lab --all-targets -- -D warnings
 	npm --prefix web run check
 
 build: web-build

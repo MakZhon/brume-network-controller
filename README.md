@@ -1,9 +1,11 @@
 # Brume Network Controller (BNC)
 
-**Status: M0–M2C — локальная read-only демонстрация в WSL. Данные исключительно MOCK.**
-Production Brume не требуется. Планы последующих этапов ниже не являются возможностями текущей сборки.
+**M2D.3 — `make lab` → http://127.0.0.1:8787/**. Реальный файл на Loopback:
+HTTP/3, таймаут, резервная загрузка по HTTP/2 и восстановление за ~32 с.
+`make dev` — прежние сценарии MOCK. `make brume` — отдельная ARM64-сборка со встроенным UI.
+[Запуск, профиль и ручная проверка OpenWrt](docs/M2D_3.md). Для сборки и стенда роутер не нужен.
 
-A small, self-hosted control plane for the GL.iNet Brume 3 (GL-MT5000), starting with the existing zapret2 installation. The local demo displays synthetic OpenWrt snapshots. Future milestones are described in [the roadmap](docs/ROADMAP.md).
+A small, self-hosted control plane for the GL.iNet Brume 3 (GL-MT5000), starting with the existing zapret2 installation. Future milestones are described in [the roadmap](docs/ROADMAP.md).
 
 ## Запуск в WSL Ubuntu
 
@@ -18,13 +20,15 @@ export PATH="$HOME/.cargo/bin:$HOME/.local/node22/bin:$PATH"
 rustup component add rustfmt clippy
 cargo fetch --locked --manifest-path controller/Cargo.toml
 npm --prefix web ci --no-audit --no-fund
-make dev
+make lab
 ```
 
-Для установки зависимостей нужен доступ к реестрам пакетов. **После установки** достаточно `make dev`.
+Для установки зависимостей нужен доступ к реестрам пакетов. **После установки** достаточно `make lab`.
 Откройте **http://127.0.0.1:8787/**. Vite собирает статику, Rust встраивает её в исполняемый файл
 с feature `dashboard`. Сервис отдаёт UI и API с одного адреса, без CDN и Node.js во время работы.
-Остановка — `Ctrl+C`. После правок UI повторите `make dev`.
+Остановка — `Ctrl+C`. После правок UI повторите команду запуска.
+
+### Демонстрация MOCK (`make dev`)
 
 В меню **MOCK** выберите сценарий, например «Процесс остановлен». Это параметр одного GET-запроса:
 правила могут остаться видимыми при отсутствии процесса. «Обновить» повторно читает тот же снимок.
@@ -40,8 +44,8 @@ cargo run --locked --manifest-path controller/Cargo.toml
 npm --prefix web run dev
 ```
 
-Контроллер принимает только `BNC_MODE=mock` (по умолчанию) и `BNC_LISTEN=127.0.0.1:<порт>`
-(по умолчанию `8787`). Любой другой режим или адрес отклоняется до привязки сокета.
+`BNC_MODE` принимает `mock` (по умолчанию), `lab` (с feature `lab`) и `openwrt`.
+Во всех режимах допустим только `BNC_LISTEN=127.0.0.1:<порт>` (по умолчанию `8787`).
 Для отдельного Vite используйте стандартный порт API. `examples/config.example.yaml` — эскиз, YAML не загружается.
 
 ### M2B: фоновый сборщик
@@ -125,7 +129,7 @@ make build  # npm run build + release со встроенным UI для тек
 `cargo` можно вызывать отдельно из `controller/`, а `npm run build` — из `web/`.
 При сборке Rust без `dashboard` каталог `web/dist` не требуется; доступны только API и `/healthz`.
 
-### API v1 — совместимость M1
+### API v1 — совместимость M1 в MOCK
 
 | GET | Содержимое |
 |---|---|
@@ -149,9 +153,9 @@ curl --noproxy '*' 'http://127.0.0.1:8787/api/v1/firewall?scenario=unsupported'
 
 - **Default mode: `mock` and loopback-only API (`127.0.0.1:8787`).**
 - `linux-lab` mode is reserved for explicitly isolated Linux test environments.
-- `openwrt` mode must remain **disabled/not deployed** during M0/M1.
+- `openwrt` is opt-in and read-only. Network measurements require an explicit local `BNC_PROFILE`.
 - No SSH, SCP, remote network probes, firewall edits, daemon restarts, or package installation on the production Brume.
-- The first milestone is a fully local Rust+Svelte read-only application; availability measurements on real router are out of scope.
+- Hardware validation of the ARM64 build is pending owner action.
 
 ## Primary outcome
 

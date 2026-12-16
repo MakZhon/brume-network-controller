@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { reader } from '../src/monitoring/client.ts'
-import { combine, Conflict, incidentKey, InvalidFrame, streamKey } from '../src/monitoring/contract.ts'
+import { combine, Conflict, incidentKey, InvalidFrame, parseLive, streamKey } from '../src/monitoring/contract.ts'
 import { columns, elapsed, lastResult, percent, points, rowsFor, service, summary, totals } from '../src/monitoring/display.ts'
 
 const client = { probe_id: 'a', path: 'forward', family: 'v4' }
@@ -45,6 +45,34 @@ function fixture(period = '1h', run_id = 'first') {
   return [{ checks }, { streams, accepted_cycles: 4, ignored_cycles: 0, stale_after_s: 90 },
     { active: [], completed: [] }, grid].map(data => ({ ...header, data: JSON.parse(JSON.stringify(data)) }))
 }
+
+test('live file cannot change path, source, transport or size independently of its evidence', () => {
+  const [, { data: health }, { data: incidents }] = fixture()
+  const [stream] = health.streams
+  health.streams = [stream]
+  stream.key = { probe_id: 'lab_loopback', path: 'loopback', family: 'v4' }
+  const { net, a } = stream.series
+  const file = { ...sample, raw: { service: { ...raw, observed_protocol: 'http3', media_bytes: 262144 } } }
+  const missing = { ...sample, raw: { service: null }, assessed: { outcome: 'unknown', reason: 'missing' } }
+  stream.series = { network: net, file_h3: { ...a, latest: file, window: [file] },
+    file_h2: { ...a, status: 'unknown', latest: missing, window: [missing] } }
+  const live = { mode: 'lab', timestamp: 123, device: null, device_at_s: null, network_error: null,
+    transfer: { protocol: 'http3', bytes: 262144, result: 'received', h3: 'OK', h2: null,
+      controls: ['OK', 'OK'], attempts: 1, elapsed_ms: 20 } }
+  const frame = { source: 'lab', device_source: null, device_at_s: null, api_version: 'v1',
+    run_id: 'local', snapshot_id: 1, at_s: 60, data: { live, health, incidents } }
+  assert.equal(parseLive(frame), frame)
+  for (const change of [
+    v => { v.source = 'mock' },
+    v => { v.data.health.streams[0].key.path = 'forward' },
+    v => { v.data.live.transfer.protocol = 'http2' },
+    v => { v.data.live.transfer.bytes++ },
+  ]) {
+    const changed = structuredClone(frame)
+    change(changed)
+    assert.throws(() => parseLive(changed), InvalidFrame)
+  }
+})
 
 function openEvent(replies, series = 'a') {
   const id = { series, stream: { ...client }, opened_seq: 4, revision: 1 }
