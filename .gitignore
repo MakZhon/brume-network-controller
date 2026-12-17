@@ -12,6 +12,7 @@
 .env.*
 !.env.example
 # private exports, credentials, production captures
+/local/strategies/
 *.pcap
 *.pcapng
 *.key

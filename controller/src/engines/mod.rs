@@ -1,3 +1,5 @@
+pub(crate) mod profiles;
+
 use crate::{
     domain::{
         Engine, EngineState,

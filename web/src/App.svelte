@@ -2,12 +2,13 @@
   import { onMount } from 'svelte'
   import {
     AlertCircle, ChevronDown, FlaskConical, History, LayoutDashboard,
-    LockKeyhole, RefreshCw, Server, Clock3, LoaderCircle, Activity,
+    LockKeyhole, RefreshCw, Server, Clock3, LoaderCircle, Activity, Globe, Layers,
   } from '@lucide/svelte'
   import { current, loadStatus, scenarios, type Scenario, type Snapshot } from './api'
   import { sitePollMs, type LiveFrame, type SiteFrame } from './monitoring/contract'
   import Live from './Live.svelte'
   import Internet from './Internet.svelte'
+  import Strategies from './Strategies.svelte'
   import { engineLabel, queueLabel, time } from './display'
   import Overview from './Overview.svelte'
   import System from './System.svelte'
@@ -21,6 +22,9 @@
     { name: 'Журнал', icon: History, title: 'Журнал снимков' },
   ]
   let tab = $state(0)
+  let showStrategies = $state(false)
+  let visitedStrategies = $state(false)
+  let manualRead = $state(0)
   let scenario = $state<Scenario>('running')
   let snapshot = $state<Snapshot>()
   let live = $state<LiveFrame | SiteFrame>()
@@ -47,6 +51,7 @@
         live = undefined
         snapshot = data
       } else {
+        if (data.source === 'internet' && loading) manualRead++
         live = data
         snapshot = undefined
       }
@@ -91,15 +96,23 @@
       </svg>
       <span>Brume</span><span class="byline">Network Controller</span>
     </div>
-    {#if live?.source !== 'internet'}
     <nav aria-label="Разделы">
+      {#if live?.source === 'internet'}
+        <button aria-current={!showStrategies ? 'page' : undefined} onclick={() => showStrategies = false}>
+          <Globe size={17}/>Интернет
+        </button>
+        <button aria-current={showStrategies ? 'page' : undefined}
+          onclick={() => { visitedStrategies = true; showStrategies = true }}>
+          <Layers size={17}/>Стратегии
+        </button>
+      {:else}
       {#each tabs as item, i}
         <button aria-current={tab === i ? 'page' : undefined} onclick={() => tab = i}>
           <item.icon size={17} />{item.name}
         </button>
       {/each}
+      {/if}
     </nav>
-    {/if}
     <div class="mode">
       <span class="lock"><LockKeyhole size={15} />Только чтение</span>
       {#if live?.source === 'internet'}
@@ -128,7 +141,14 @@
 <main class="container">
   {#if live?.source === 'internet'}
     {#key live.run_id}
-      <Internet frame={live} {error} {loading} {refresh}/>
+      <div hidden={showStrategies}>
+        <Internet frame={live} {error} {loading} {refresh} {manualRead} active={!showStrategies}/>
+      </div>
+      {#if visitedStrategies}
+        <div hidden={!showStrategies}>
+          <Strategies run={live.run_id} {error} {loading} {refresh}/>
+        </div>
+      {/if}
     {/key}
   {:else if live}
     <Live frame={live} {tab} {error} {loading} {refresh}/>

@@ -1,10 +1,14 @@
 # Brume Network Controller (BNC)
 
-**M2D.4 — `make internet` → http://127.0.0.1:8787/**. Из WSL раз в минуту
-проверяются страницы Google, YouTube и Discord. В таблице — DNS, независимые
-запросы по TCP и HTTP/3, версии ответов, коды и задержки. Список сайтов:
-[`examples/internet.json`](examples/internet.json). Добавьте строку в `sites` и
-перезапустите процесс. [Настройка и ограничения](docs/M2D_4.md).
+**M3A — `make internet` → http://127.0.0.1:8787/**. На вкладке «Интернет» —
+проверки страниц из WSL и кнопка «История» у каждого сайта (до 30 замеров за запуск).
+На вкладке «Стратегии» — просмотр и сравнение локальных копий `nfqws2`.
+Положите свои `<id>.args` в `local/strategies/` до старта. Каталог необязателен.
+[Запуск, отметки по SHA-256 и ограничения M3A](docs/M3A.md).
+
+**M2D.4**. В [`examples/internet.json`](examples/internet.json) задаются `sites`,
+`interval_s` и `ui_polls_per_minute` (0 — вручную). По умолчанию раз в минуту
+проверяются страницы Google, YouTube и Discord. [DNS, TCP и HTTP/3](docs/M2D_4.md).
 
 **M2D.3 — `make lab` → http://127.0.0.1:8787/**. Реальный файл на Loopback:
 HTTP/3, таймаут, резервная загрузка по HTTP/2 и восстановление за ~32 с.
@@ -26,10 +30,11 @@ export PATH="$HOME/.cargo/bin:$HOME/.local/node22/bin:$PATH"
 rustup component add rustfmt clippy
 cargo fetch --locked --manifest-path controller/Cargo.toml
 npm --prefix web ci --no-audit --no-fund
-make lab
+make internet
 ```
 
-Для установки зависимостей нужен доступ к реестрам пакетов. **После установки** достаточно `make lab`.
+Для установки зависимостей нужен доступ к реестрам пакетов. **После установки** достаточно `make internet`
+для реальных сайтов из WSL или `make lab` для локального стенда.
 Откройте **http://127.0.0.1:8787/**. Vite собирает статику, Rust встраивает её в исполняемый файл
 с feature `dashboard`. Сервис отдаёт UI и API с одного адреса, без CDN и Node.js во время работы.
 Остановка — `Ctrl+C`. После правок UI повторите команду запуска.

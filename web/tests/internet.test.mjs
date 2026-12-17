@@ -1,6 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { InvalidFrame, parseSites, sitePollMs } from '../src/monitoring/contract.ts'
+import { InvalidFrame, parseJournal, parseRegistry, parseSites, sitePollMs } from '../src/monitoring/contract.ts'
+import { siteHistory, strategies } from '../src/api.ts'
+import { compare, headers } from '../src/internet.ts'
 
 export function sites() {
   const tcp = { requested: 'h2,http/1.1', alpn: 'h2', version: 'h2', status: 200, error: null,
@@ -47,4 +49,87 @@ test('site polling is optional, bounded and independent of the measurement inter
     const data = { ...frame.data, ui_polls_per_minute: rate }
     assert.throws(() => parseSites({ ...frame, data }), InvalidFrame)
   }
+})
+
+test('journal counts final headers per transport, not DNS skips, and rejects mixed runs', () => {
+  const frame = sites()
+  const [page, dns] = frame.data.sites.map(s => s.measurement)
+  const reply = { ...frame, data: { snapshot_id: 17, cycle: 3, sites: [
+    { id: 'one', entries: [
+      { ...page, cycle: 3, tcp: { ...page.tcp, status: 403, error: 'body_timeout' },
+        h3: { version: 'h3', status: 429, headers_ms: 20, error: null } },
+      { ...dns, cycle: 2 }, { ...page, cycle: 1 },
+    ] },
+    { id: 'two', entries: [{ ...dns, cycle: 1 }] },
+  ] } }
+  const [one, two] = parseJournal(reply, frame).sites
+  assert.equal(headers(one.entries, 'tcp'), '2 из 2')
+  assert.equal(headers(one.entries, 'h3'), '1 из 2')
+  assert.equal(headers(two.entries, 'tcp'), 'Нет данных')
+  assert.throws(() => parseJournal({ ...reply, run_id: 'old' }, frame), InvalidFrame)
+  one.entries[1].cycle = 3
+  assert.throws(() => parseJournal(reply, frame), InvalidFrame)
+})
+
+test('manual metadata differences do not become differences in group filters', () => {
+  const a = { id: 'v1', sha256: 'a'.repeat(64), source: 'local', engine: 'nfqws2', parse: 'recognized',
+    groups: [{ number: 1, filters: [{ protocol: 'TCP', port: 443 }], hostlist: true }],
+    labels: { worked_on: '2026-12-16', engine_version: null, groups: {} } }
+  const b = { ...structuredClone(a), id: 'v2', sha256: 'b'.repeat(64) }
+  b.labels.worked_on = null
+  const reply = { ...sites(), data: { copies: [a, b], warnings: [] } }
+  assert.throws(() => parseRegistry(reply, 'old'), InvalidFrame)
+  parseRegistry(reply, 'local')
+  assert.equal(compare(a, b).fields.length, 0)
+  assert.equal(compare(a, b).labels.length, 1)
+  b.groups[0].hostlist = false
+  b.groups.push({ number: 2, filters: [{ protocol: 'UDP', port: 443 }], hostlist: false })
+  assert.deepEqual(compare(a, b).fields.map(d => d.field), ['Группа 1 · hostlist', 'Группа 2 · добавлена'])
+  assert.equal(compare(b, a).fields[1].field, 'Группа 2 · исчезла')
+})
+
+test('registry and history work without AbortSignal.any and still cancel reads', async t => {
+  const descriptor = Object.getOwnPropertyDescriptor(AbortSignal, 'any')
+  Object.defineProperty(AbortSignal, 'any', { value: undefined, configurable: true })
+  t.after(() => {
+    if (descriptor) Object.defineProperty(AbortSignal, 'any', descriptor)
+    else delete AbortSignal.any
+  })
+  const frame = sites()
+  const registry = { copies: [], warnings: [] }
+  const journal = { snapshot_id: 14, cycle: 1, sites: frame.data.sites.map(s =>
+    ({ id: s.id, entries: [{ ...s.measurement, cycle: 1 }] })) }
+  let pending = false
+  t.mock.method(globalThis, 'fetch', async (url, { signal }) => {
+    if (pending) return new Promise((_, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+    })
+    return Response.json({ ...frame, data: url.endsWith('/strategies') ? registry : journal })
+  })
+  const owner = new AbortController()
+  assert.deepEqual(await strategies(frame.run_id, owner.signal), registry)
+  assert.deepEqual(await siteHistory(frame, owner.signal), journal)
+  pending = true
+  const read = siteHistory(frame, owner.signal)
+  owner.abort()
+  await assert.rejects(read, { name: 'AbortError' })
+  await assert.rejects(strategies(frame.run_id, owner.signal), { name: 'AbortError' })
+})
+
+test('the same site and cycle must agree across status and journal, even after a newer cycle', () => {
+  const frame = sites()
+  for (const s of frame.data.sites) s.measurement.cycle = 1
+  const reply = { ...frame, data: { snapshot_id: 16, cycle: 2, sites: frame.data.sites.map(s =>
+    ({ id: s.id, entries: [structuredClone(s.measurement)] })) } }
+  const [page, dns] = reply.data.sites
+  const newer = structuredClone(page.entries[0])
+  newer.cycle = 2
+  newer.tcp.status = 429
+  page.entries.unshift(newer)
+  assert.doesNotThrow(() => parseJournal(reply, frame))
+  page.entries[1].tcp.status = 429
+  assert.throws(() => parseJournal(reply, frame), InvalidFrame)
+  page.entries[1].tcp.status = 200
+  dns.entries[0].dns_error = 'no_ipv4'
+  assert.throws(() => parseJournal(reply, frame), InvalidFrame)
 })

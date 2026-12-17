@@ -186,6 +186,66 @@ struct Attempt {
     prefix_bytes: Option<usize>,
 }
 
+#[derive(Clone, Serialize)]
+pub(crate) struct Summary {
+    dns_ms: u64,
+    dns_error: Option<&'static str>,
+    tcp: Option<AttemptSummary>,
+    h3: Option<AttemptSummary>,
+}
+
+#[derive(Clone, Serialize)]
+struct AttemptSummary {
+    version: Option<&'static str>,
+    status: Option<u16>,
+    error: Option<&'static str>,
+    headers_ms: Option<u64>,
+}
+
+impl Report {
+    pub(crate) fn summary(&self) -> Summary {
+        let brief = |a: &Attempt| AttemptSummary {
+            version: a.version,
+            status: a.status,
+            error: a.error,
+            headers_ms: a.headers_ms,
+        };
+        Summary {
+            dns_ms: self.dns_ms,
+            dns_error: self.dns_error,
+            tcp: self.tcp.as_ref().map(brief),
+            h3: self.h3.as_ref().map(brief),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn fixture(dns_failure: bool) -> Self {
+        Self {
+            dns_ms: 3,
+            dns_error: dns_failure.then_some("dns_timeout"),
+            address: (!dns_failure).then_some(Ipv4Addr::LOCALHOST),
+            tcp: (!dns_failure).then_some(Attempt {
+                requested: "h2,http/1.1",
+                alpn: Some("h2"),
+                version: Some("h2"),
+                status: Some(200),
+                tcp_ms: Some(1),
+                tls_ms: Some(1),
+                headers_ms: Some(5),
+                total_ms: 6,
+                prefix_bytes: Some(8),
+                ..Default::default()
+            }),
+            h3: (!dns_failure).then_some(Attempt {
+                requested: "h3",
+                error: Some("quic_timeout"),
+                total_ms: 10000,
+                ..Default::default()
+            }),
+        }
+    }
+}
+
 fn ms(start: Instant) -> u64 {
     start.elapsed().as_millis() as u64
 }

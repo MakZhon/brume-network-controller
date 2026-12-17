@@ -165,26 +165,36 @@ const observed = <T>(valid: Guard<T>) => {
   return (v: unknown): v is Value<typeof known> | Value<typeof unknown> => known(v) || unknown(v)
 }
 const bool = (v: unknown): v is boolean => typeof v === 'boolean'
-const attempt = shape({
-  requested: oneOf('h2,http/1.1', 'h3'), alpn: nullable(oneOf('http/1.1', 'h2', 'h3')),
+const summaryFields = {
   version: nullable(oneOf('http/1.0', 'http/1.1', 'h2', 'h3')),
   status: nullable((v): v is number => uint(v) && v >= 100 && v <= 999),
   error: nullable(oneOf('tcp_connect', 'tcp_timeout', 'tls_timeout', 'quic_timeout', 'headers_timeout',
     'body_timeout', 'wrong_name', 'untrusted', 'expired', 'alpn', 'tls_handshake', 'quic_handshake',
     'udp', 'http', 'headers', 'version', 'body')),
-  tcp_ms: nullable(uint), tls_ms: nullable(uint), quic_ms: nullable(uint),
-  headers_ms: nullable(uint), total_ms: uint,
+  headers_ms: nullable(uint),
+}
+const attempt = shape({
+  ...summaryFields,
+  requested: oneOf('h2,http/1.1', 'h3'), alpn: nullable(oneOf('http/1.1', 'h2', 'h3')),
+  tcp_ms: nullable(uint), tls_ms: nullable(uint), quic_ms: nullable(uint), total_ms: uint,
   prefix_bytes: nullable((v): v is number => uint(v) && v <= 4096),
 })
-const pageResult = shape({
-  measured_at_ms: positive, finished_at_s: uint, dns_ms: uint,
+const observationFields = {
+  measured_at_ms: positive, dns_ms: uint,
   dns_error: nullable(oneOf('dns_timeout', 'dns_error', 'resolver_unavailable', 'no_ipv4', 'non_public')),
+}
+const pageResult = shape({
+  ...observationFields, finished_at_s: uint,
+  cycle: (v): v is number | undefined => v === undefined || positive(v),
   address: nullable((v): v is string => text(v) && /^\d{1,3}(\.\d{1,3}){3}$/.test(v)
     && v.split('.').every(part => Number(part) <= 255)),
   tcp: nullable(attempt), h3: nullable(attempt),
 })
-const siteFrame = shape({
+const internetHeader = {
   api_version: oneOf('v1'), source: oneOf('internet'), run_id: text,
+}
+const siteFrame = shape({
+  ...internetHeader,
   data: shape({
     snapshot_id: positive, at_s: uint, interval_s: positive, cycle: uint, running: bool,
     ui_polls_per_minute: (v): v is number | undefined => v === undefined || (uint(v) && v <= 60),
@@ -206,6 +216,7 @@ export function parseSites(input: unknown): SiteFrame {
     && new Set(sites.map(s => s.id)).size === sites.length)
   for (const { measurement: m } of sites) {
     if (!m) continue
+    requireValid(m.cycle === undefined || m.cycle <= input.data.cycle)
     requireValid(m.finished_at_s <= at_s && m.measured_at_ms <= 8640000000000000)
     if (m.dns_error) {
       requireValid(!m.address && !m.tcp && !m.h3)
@@ -227,6 +238,93 @@ export function parseSites(input: unknown): SiteFrame {
     }
   }
   return input
+}
+
+const brief = shape(summaryFields)
+const entry = shape({
+  ...observationFields, cycle: positive, tcp: nullable(brief), h3: nullable(brief),
+})
+const journalFrame = shape({
+  ...internetHeader,
+  data: shape({ snapshot_id: positive, cycle: uint, sites: list(shape({ id: text, entries: list(entry) })) }),
+})
+export type Journal = Value<typeof journalFrame>['data']
+export type JournalEntry = Value<typeof entry>
+
+function sameAttempt(a: JournalEntry['tcp'], b: PageAttempt | null) {
+  if (!a || !b) return a === b
+  return a.version === b.version && a.status === b.status && a.error === b.error && a.headers_ms === b.headers_ms
+}
+
+export function parseJournal(input: unknown, frame: SiteFrame): Journal {
+  requireValid(journalFrame(input) && input.run_id === frame.run_id)
+  const data = input.data
+  requireValid(data.snapshot_id >= frame.data.snapshot_id && data.cycle >= frame.data.cycle
+    && data.sites.length === frame.data.sites.length)
+  data.sites.forEach(({ id, entries }, i) => {
+    const site = frame.data.sites[i]
+    requireValid(id === site.id && entries.length <= 30
+      && (entries[0]?.cycle ?? 0) >= (site.measurement?.cycle ?? 0))
+    for (const [j, e] of entries.entries()) {
+      requireValid(e.cycle <= data.cycle && (!j || e.cycle < entries[j - 1].cycle)
+        && e.measured_at_ms <= 8640000000000000)
+      // The journal may be newer, but an already published measurement is immutable.
+      const m = site.measurement
+      if (m && m.cycle === e.cycle) {
+        requireValid(e.measured_at_ms === m.measured_at_ms && e.dns_ms === m.dns_ms
+          && e.dns_error === m.dns_error && sameAttempt(e.tcp, m.tcp) && sameAttempt(e.h3, m.h3))
+      }
+      if (e.dns_error) {
+        requireValid(!e.tcp && !e.h3)
+        continue
+      }
+      requireValid(e.tcp && e.h3)
+      for (const a of [e.tcp, e.h3]) {
+        requireValid((a.status === null) === (a.headers_ms === null)
+          && (a.status !== null || a.error)
+          && (a.error === 'version' || ((a.status === null) === (a.version === null)
+            && (!a.version || (a === e.h3) === (a.version === 'h3')))))
+      }
+    }
+  })
+  return data
+}
+
+const group = shape({
+  number: positive, hostlist: bool,
+  filters: list(shape({ protocol: oneOf('TCP', 'UDP'), port: nullable((v): v is number => positive(v) && v <= 65535) })),
+})
+const label = nullable((v): v is string => text(v) && [...v].length <= 80 && !/[\p{Cc}\p{Cf}]/u.test(v))
+const copy = shape({
+  id: (v): v is string => text(v) && /^[a-zA-Z0-9_-]{1,48}$/.test(v),
+  source: oneOf('local'), engine: oneOf('nfqws2'),
+  sha256: (v): v is string => text(v) && /^[0-9a-f]{64}$/.test(v),
+  parse: oneOf('recognized', 'partial', 'unavailable'), groups: list(group),
+  labels: shape({
+    engine_version: label,
+    worked_on: nullable((v): v is string => text(v) && /^\d{4}-\d\d-\d\d$/.test(v)
+      && Number.isFinite(Date.parse(v)) && new Date(v).toISOString().slice(0, 10) === v),
+    groups: rows(shape({ service: label, purpose: label })),
+  }),
+})
+const registryFrame = shape({
+  ...internetHeader,
+  data: shape({ copies: list(copy), warnings: list(oneOf('directory', 'file', 'limit', 'labels')) }),
+})
+export type Registry = Value<typeof registryFrame>['data']
+export type Strategy = Value<typeof copy>
+export type Group = Value<typeof group>
+export function parseRegistry(input: unknown, run: string): Registry {
+  requireValid(registryFrame(input) && input.run_id === run)
+  const { copies } = input.data
+  requireValid(copies.length <= 16 && new Set(copies.map(c => c.id)).size === copies.length)
+  for (const c of copies) {
+    requireValid(c.groups.length <= 32 && (c.groups.length === 0) === (c.parse === 'unavailable')
+      && c.groups.every((g, i) => g.number === i + 1
+        && new Set(g.filters.map(f => f.protocol)).size === g.filters.length)
+      && Object.keys(c.labels.groups).every(k => /^[1-9]\d?$/.test(k) && Number(k) <= c.groups.length))
+  }
+  return input.data
 }
 
 const memory = shape({ total_kib: positive, used_kib: uint })

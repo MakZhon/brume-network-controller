@@ -1,0 +1,33 @@
+{
+  "a21afae463b3716999ff9bbd3fb5e2177a32de0bbbe43469a6d361634c91fbd5": {
+    "engine_version": "Демо",
+    "groups": {
+      "1": {
+        "service": "Демо",
+        "purpose": "Страница"
+      },
+      "2": {
+        "service": "Демо",
+        "purpose": "Медиаданные"
+      }
+    },
+    "worked_on": "2026-12-16"
+  },
+  "30cd1bf3b860b5ea365f96bea89ece693392fe6555c339e0945e1ab9eeb6c59c": {
+    "engine_version": "Демо",
+    "groups": {
+      "1": {
+        "service": "Демо",
+        "purpose": "Страница"
+      },
+      "2": {
+        "service": "Демо",
+        "purpose": "Медиаданные"
+      },
+      "3": {
+        "service": "Демо",
+        "purpose": "UDP, без списка"
+      }
+    }
+  }
+}

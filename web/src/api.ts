@@ -1,4 +1,4 @@
-import { parseLive, parseSites, type LiveFrame, type SiteFrame } from './monitoring/contract.ts'
+import { parseJournal, parseLive, parseRegistry, parseSites, type LiveFrame, type SiteFrame } from './monitoring/contract.ts'
 
 export type Observation<T> =
   | { state: 'known'; value: T }
@@ -124,18 +124,35 @@ const validData = fields<Data>({
   })),
 })
 
-async function request(path: string) {
+async function request(path: string, signal?: AbortSignal) {
   if (typeof location !== 'undefined' && location.hostname !== '127.0.0.1') {
     throw new Error('Откройте интерфейс на 127.0.0.1')
   }
-  const response = await fetch(path, {
-    signal: AbortSignal.timeout(6000),
-    cache: 'no-store',
-    redirect: 'error',
-  })
-  if (!response.ok) throw new Error(`API: HTTP ${response.status}`)
-  return response.json()
+  if (signal?.aborted) throw new DOMException('Request cancelled', 'AbortError')
+  const controller = new AbortController()
+  const cancel = () => controller.abort()
+  signal?.addEventListener('abort', cancel, { once: true })
+  const timer = setTimeout(() => controller.abort(new DOMException('API timeout', 'TimeoutError')), 6000)
+  try {
+    const response = await fetch(path, {
+      signal: controller.signal,
+      cache: 'no-store',
+      redirect: 'error',
+    })
+    if (!response.ok) throw new Error(`API: HTTP ${response.status}`)
+    return await response.json()
+  } finally {
+    clearTimeout(timer)
+    signal?.removeEventListener('abort', cancel)
+  }
 }
+export async function strategies(run: string, signal: AbortSignal) {
+  return parseRegistry(await request('/api/v1/strategies', signal), run)
+}
+export async function siteHistory(frame: SiteFrame, signal: AbortSignal) {
+  return parseJournal(await request('/api/v1/site-history', signal), frame)
+}
+
 function mock(snapshot: Snapshot, scenario: Scenario): Snapshot {
   if (snapshot?.api_version !== 'v1' || snapshot.source !== 'mock'
     || snapshot.freshness !== 'fixture' || snapshot.scenario !== scenario

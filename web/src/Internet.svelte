@@ -1,14 +1,50 @@
 <script lang="ts">
-  import { Clock3, Globe, RefreshCw } from '@lucide/svelte'
-  import { onMount } from 'svelte'
-  import type { PageAttempt, SiteFrame } from './monitoring/contract'
+  import { Clock3, Globe, History, RefreshCw, X } from '@lucide/svelte'
+  import { onMount, tick, untrack } from 'svelte'
+  import type { Journal, JournalEntry, PageAttempt, SiteFrame } from './monitoring/contract'
+  import { siteHistory } from './api'
+  import { headers } from './internet'
   import { time } from './display'
 
-  let { frame, error, loading, refresh }: {
+  let { frame, error, loading, refresh, active, manualRead }: {
     frame: SiteFrame; error: string; loading: boolean; refresh: () => void
+    active: boolean; manualRead: number
   } = $props()
   const data = $derived(frame.data)
   const polls = $derived(data.ui_polls_per_minute ?? 12)
+  let selected = $state('')
+  let journal = $state.raw<Journal>()
+  let journalError = $state(false)
+  let panel = $state<HTMLElement>()
+  let lastManual = -1
+  const site = $derived(data.sites.find(s => s.id === selected))
+  const entries = $derived(journal?.sites.find(s => s.id === selected)?.entries ?? [])
+  // A clock-only publication keeps this key stable. One request covers every site.
+  const historyKey = $derived(active && site
+    ? `${site.id}:${site.measurement?.cycle ?? site.measurement?.measured_at_ms ?? 0}:${manualRead}` : '')
+  $effect(() => {
+    if (!historyKey) return
+    const manual = manualRead
+    const cached = untrack(() => journal && !journalError && lastManual === manual
+      && (entries[0]?.cycle ?? 0) >= (site?.measurement?.cycle ?? 0))
+    if (cached) return
+    const request = new AbortController()
+    const current = untrack(() => frame)
+    siteHistory(current, request.signal).then(result => {
+      if (request.signal.aborted) return
+      journal = result
+      lastManual = manual
+      journalError = false
+    }).catch(() => {
+      if (!request.signal.aborted) journalError = true
+    })
+    return () => request.abort()
+  })
+  async function toggle(id: string) {
+    selected = selected === id ? '' : id
+    await tick()
+    if (selected) panel?.scrollIntoView({ block: 'nearest' })
+  }
   let now = $state(performance.now())
   let received = $state(performance.now())
   let lastSnapshot = 0
@@ -51,7 +87,7 @@
 <div class="title-row">
   <h1>Интернет с этого компьютера</h1>
   <div class="timestamp"><Clock3 size={15}/>{data.running && polls ? 'Идёт проверка' : 'Замеры каждые ' + data.interval_s + ' с'}</div>
-  <button class="refresh" onclick={refresh} disabled={loading} title="Перечитать снимок без запуска проверок">
+  <button class="refresh" onclick={refresh} aria-busy={loading} title="Перечитать снимок без запуска проверок">
     <RefreshCw size={16} class={loading ? 'spin' : ''}/>Обновить
   </button>
 </div>
@@ -85,6 +121,10 @@
                     </small>
                     {#if stale || error}<span class="badge negative">Устарело</span>{/if}
                   {:else}<small>Ожидание замера</small>{/if}
+                  <button class="history" aria-expanded={site.id === selected}
+                    aria-label={`История: ${site.label}`} onclick={() => toggle(site.id)}>
+                    <History size={14}/>История
+                  </button>
                 </th>
                 <td rowspan="2">
                   {#if m}
@@ -132,6 +172,49 @@
     до 4096 Б. Размеры блоков могут различаться. Для сравнения задержек смотрите «До заголовков».
     Прочерк означает отсутствие данных.</p>
 </section>
+{#if site}
+  <section class="card journal" bind:this={panel}>
+    <div class="panel-top">
+      <h2><History/>История · {site.label}</h2>
+      <button onclick={() => selected = ''} aria-label="Закрыть историю"><X size={18}/></button>
+    </div>
+    <p>{site.host} · WSL · Связь с профилем не установлена. Последние 30 замеров в памяти до перезапуска.</p>
+    {#if journalError}
+      <p class="notice error" role="alert">Не удалось обновить историю. {journal ? 'Показаны прежние данные.' : ''} Нажмите «Обновить».</p>
+    {/if}
+    {#if journal}
+      <p><strong>Получены заголовки</strong> · TCP: {headers(entries, 'tcp')} · H3: {headers(entries, 'h3')}
+        <small>Финальные ответы из начатых попыток, включая HTTP 403, 429 и ошибки чтения тела.</small>
+      </p>
+      {#if entries.length}
+        <div class="table-wrap">
+          <table aria-label={`История: ${site.label}`}>
+            <thead><tr><th>Цикл</th><th>Завершение</th><th>DNS</th>
+              <th>TCP · до заголовков</th><th>H3 · до заголовков</th></tr></thead>
+            <tbody>
+              {#each entries as e (`${site.id}:${e.cycle}`)}
+                <tr>
+                  <td>№{e.cycle}</td><td>{new Date(e.measured_at_ms).toLocaleString('ru-RU')}</td>
+                  <td class:failure={!!e.dns_error}>{e.dns_error ? dnsErrors[e.dns_error] : 'IPv4'} · {duration(e.dns_ms)}</td>
+                  <td>{@render brief(e.tcp)}</td><td>{@render brief(e.h3)}</td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+        </div>
+      {:else}<p>Ожидание первого замера.</p>{/if}
+    {:else if !journalError}<p>Загрузка истории…</p>{/if}
+  </section>
+{/if}
+
+{#snippet brief(a: JournalEntry['tcp'])}
+  {#if a}
+    {#if a.status}
+      <strong>{a.version ? versions[a.version] : 'HTTP'} · {status(a.status)}</strong> · {duration(a.headers_ms)}
+    {/if}
+    {#if a.error}<small class="failure">{errors[a.error]}</small>{/if}
+  {:else}Пропущено{/if}
+{/snippet}
 <p>Проверяется только ответ страницы. Он не подтверждает воспроизведение видео YouTube или работу
   голосовых каналов Discord. Таймаут HTTP/3 сам по себе не объясняет причину задержки.</p>
 <footer><span>Только чтение · снимок №{data.snapshot_id}</span><span>{polls ? `Опрос API · ${polls} раз/мин` : 'Обновление вручную'}</span></footer>
@@ -147,6 +230,9 @@
   summary { color: #5740ce; cursor: pointer; font-weight: 550 }
   .failure { color: #a23a36 }
   .badge { width: fit-content }
+  .history { color: #5740ce; margin-top: 9px; gap: 5px }
+  .journal { margin-top: var(--gap); overflow-wrap: anywhere }
+  .journal td { white-space: normal; min-width: 105px }
   .hint { margin-bottom: 0; border-top: 0 }
   @media (max-width: 700px) {
     h1 { font-size: 21px }

@@ -9,6 +9,10 @@ dashboard = ["dep:include_dir"]
 lab = ["dep:rcgen"]
 
 [dependencies]
+aws-lc-rs = { version = "1", default-features = false }
+data-encoding = "2"
+libc = "0.2"
+time = { version = "0.3", default-features = false, features = ["parsing", "macros"] }
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio", "query"] }
 include_dir = { version = "0.7", optional = true }
 serde = { version = "1", features = ["derive", "rc"] }
@@ -32,7 +36,6 @@ rustls = { version = "0.23.49", default-features = false, features = ["std", "aw
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs", "tls12"] }
 
 [dev-dependencies]
-data-encoding = "2"
 rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs"] }
 tokio = { version = "1", features = ["test-util"] }
 tower = { version = "0.5", features = ["util"] }

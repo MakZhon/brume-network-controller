@@ -139,6 +139,7 @@ dependencies = [
 name = "brume-controller"
 version = "0.1.0"
 dependencies = [
+ "aws-lc-rs",
  "axum",
  "bytes",
  "data-encoding",
@@ -150,12 +151,14 @@ dependencies = [
  "hyper",
  "hyper-util",
  "include_dir",
+ "libc",
  "quinn",
  "rcgen",
  "rustls",
  "serde",
  "serde_json",
  "thiserror",
+ "time",
  "tokio",
  "tokio-rustls",
  "tower",

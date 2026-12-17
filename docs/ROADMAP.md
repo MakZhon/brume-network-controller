@@ -35,10 +35,16 @@ The [M2 plan](BNC_M2.md) describes the proposal. [M2A task](OPENCODE_M2A.md) and
 | [M2B.1](M2B_1_RUST.md) | Typed check catalog, `GET /api/v1/checks`, synthetic YouTube and Discord monitoring | One shared network vote per stream and cycle. At 150 s voice recovers while video degrades. Preserve all five M2B scenarios and bound both metric windows. |
 | [M2C](M2C.md) | Svelte health matrix, evidence and incident timeline | Label mock data, scope and freshness. A stalled video is visible while the homepage still works. |
 | [M2D.3](M2D_3.md) | Loopback H3/H2 transfers, embedded live Dashboard, read-only OpenWrt adapter and ARM64 build | Observe fallback and independent H3 recovery. Owner hardware validation pending. Optional OUTPUT profile does not validate client FORWARD. |
+| [M2D.4](M2D_4.md) | WSL page checks, DNS and independent TCP/H3 attempts | Configurable sites and `ui_polls_per_minute`, including manual refresh. |
 
 Keep M2A–C on deterministic data and loopback only. Reserve optional capped capture/export for a separate diagnostic decision after lab validation. No always-on collection or automatic remediation. A failed control group on one path must never be reported as proof of provider blocking.
 
 ## M3 — Manual strategy evaluator and safe apply
+
+**[M3A](M3A.md) implemented locally:** `make internet` reads saved `.args` copies and
+optional owner labels by SHA-256 at startup. The UI compares visible groups and
+keeps the last 30 WSL observations per site for this run. No profile attribution.
+[M3B and M3C](M3.md) remain planned. The following goals and acceptance gate apply to full M3:
 
 - Import profiles with engine-version metadata and hashes.
 - Keep a registry of previously successful profiles. Only compare results for equivalent targets, paths and transports. Inconclusive runs and common outages must not penalize a profile.

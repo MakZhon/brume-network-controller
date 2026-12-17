@@ -1,0 +1,8 @@
+# BNC demo only. Incomplete parser input. Do not execute.
+--filter-tcp=443
+--hostlist=demo-page.invalid
+--new=media
+--filter-tcp=443
+--hostlist=demo-media.invalid
+--new=transport
+--filter-udp=443

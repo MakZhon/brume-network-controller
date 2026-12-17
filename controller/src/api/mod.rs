@@ -74,12 +74,14 @@ fn run_id() -> Arc<str> {
 
 pub fn internet(snapshots: Snapshots<Sites>) -> Router {
     let app = Router::new()
-        .route("/api/v1/status", get(site_status))
+        .route("/api/v1/status", get(site_view))
+        .route("/api/v1/strategies", get(site_view))
+        .route("/api/v1/site-history", get(site_view))
         .with_state((snapshots.clone(), run_id()));
     common(app, Feed::Internet(snapshots))
 }
 
-async fn site_status(
+async fn site_view(
     State((rx, run)): State<(Snapshots<Sites>, Arc<str>)>,
     uri: axum::http::Uri,
 ) -> Result<Response, ApiError> {
@@ -87,10 +89,28 @@ async fn site_status(
     if uri.query().is_some() {
         return Err(ApiError::Query(view.snapshot_id, "internet"));
     }
-    let body = serde_json::json!({
-        "api_version":"v1", "source":"internet", "run_id":run, "data":view
-    });
-    Ok(([(header::CACHE_CONTROL, "no-store")], Json(body)).into_response())
+    Ok(match uri.path() {
+        "/api/v1/strategies" => site_reply(&run, &view.strategies),
+        "/api/v1/site-history" => site_reply(&run, view.history()),
+        _ => site_reply(&run, &view),
+    })
+}
+
+fn site_reply(run_id: &str, data: impl Serialize) -> Response {
+    #[derive(Serialize)]
+    struct SiteEnvelope<'a, T> {
+        api_version: &'static str,
+        source: &'static str,
+        run_id: &'a str,
+        data: T,
+    }
+    let body = SiteEnvelope {
+        api_version: "v1",
+        source: "internet",
+        run_id,
+        data,
+    };
+    ([(header::CACHE_CONTROL, "no-store")], Json(body)).into_response()
 }
 
 #[derive(Clone)]

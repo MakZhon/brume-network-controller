@@ -114,35 +114,11 @@ fn processes() -> Reading<(Vec<u32>, Reading<bool>)> {
 }
 
 fn profiles(s: &str) -> Reading<Vec<Vec<&'static str>>> {
-    let mut items = vec![Vec::new()];
-    for token in s
-        .lines()
-        .flat_map(|l| l.split('#').next().unwrap_or_default().split_whitespace())
-    {
-        // Preserve named boundaries without exposing user-supplied names.
-        if token == "--new" || token.starts_with("--new=") {
-            if token == "--new=" {
-                return Err(Malformed);
-            }
-            if items.len() >= 32 {
-                return Err(Limit);
-            }
-            items.push(Vec::new());
-        } else if let Some((flag, value)) = token.split_once('=') {
-            let proto = match flag {
-                "--filter-tcp" => "TCP",
-                "--filter-udp" => "UDP",
-                _ => continue,
-            };
-            if value.is_empty() {
-                return Err(Malformed);
-            }
-            let row = items.last_mut().unwrap();
-            if !row.contains(&proto) {
-                row.push(proto)
-            }
-        }
-    }
+    let items: Vec<Vec<_>> = crate::engines::profiles::parse(s)?
+        .groups
+        .into_iter()
+        .map(|g| g.filters.into_iter().map(|f| f.protocol).collect())
+        .collect();
     if items.iter().all(Vec::is_empty) {
         return Err(Unsupported);
     }
