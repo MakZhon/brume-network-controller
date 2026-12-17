@@ -1,0 +1,243 @@
+{
+  "version": 1,
+  "dataset": "demo",
+  "series": [
+    {
+      "series_id": "demo-1",
+      "args_sha256": "a21afae463b3716999ff9bbd3fb5e2177a32de0bbbe43469a6d361634c91fbd5",
+      "engine": "nfqws2",
+      "engine_version": "demo-1",
+      "dependencies_sha256": "c1f7617445b16e7700cc5398ecac5113af2fcfb1dbe46f947b543fa8b5455dc3",
+      "source": "client",
+      "path": "forward",
+      "binding": "owner_confirmed",
+      "context": {
+        "campaign": "demo-morning",
+        "environment": "lab-a",
+        "target": "video.example.invalid",
+        "probe": "page-2xx-v1",
+        "protocol": "h3",
+        "control_set": "controls-v1"
+      },
+      "attempts": [
+        {
+          "attempt_id": "row-05",
+          "at_ms": 1797415500000,
+          "control": "ok",
+          "result": "pass",
+          "observed": "h3",
+          "headers_ms": 140,
+          "reason": "ok"
+        },
+        {
+          "attempt_id": "row-03",
+          "at_ms": 1797415380000,
+          "control": "ok",
+          "result": "fail",
+          "observed": null,
+          "headers_ms": null,
+          "reason": "timeout"
+        },
+        {
+          "attempt_id": "row-01",
+          "at_ms": 1797415260000,
+          "control": "ok",
+          "result": "pass",
+          "observed": "h3",
+          "headers_ms": 100,
+          "reason": "ok"
+        },
+        {
+          "attempt_id": "row-07",
+          "at_ms": 1797415620000,
+          "control": "failed",
+          "result": "fail",
+          "observed": null,
+          "headers_ms": null,
+          "reason": "timeout"
+        },
+        {
+          "attempt_id": "row-09",
+          "at_ms": 1797415740000,
+          "control": "ok",
+          "result": "skipped",
+          "observed": null,
+          "headers_ms": null,
+          "reason": "not_started"
+        }
+      ]
+    },
+    {
+      "series_id": "demo-2",
+      "args_sha256": "30cd1bf3b860b5ea365f96bea89ece693392fe6555c339e0945e1ab9eeb6c59c",
+      "engine": "nfqws2",
+      "engine_version": "demo-1",
+      "dependencies_sha256": "c1f7617445b16e7700cc5398ecac5113af2fcfb1dbe46f947b543fa8b5455dc3",
+      "source": "client",
+      "path": "forward",
+      "binding": "owner_confirmed",
+      "context": {
+        "campaign": "demo-morning",
+        "environment": "lab-a",
+        "target": "video.example.invalid",
+        "probe": "page-2xx-v1",
+        "protocol": "h3",
+        "control_set": "controls-v1"
+      },
+      "attempts": [
+        {
+          "attempt_id": "row-02",
+          "at_ms": 1797415320000,
+          "control": "ok",
+          "result": "pass",
+          "observed": "h3",
+          "headers_ms": 110,
+          "reason": "ok"
+        },
+        {
+          "attempt_id": "row-06",
+          "at_ms": 1797415560000,
+          "control": "ok",
+          "result": "pass",
+          "observed": "h3",
+          "headers_ms": 90,
+          "reason": "ok"
+        },
+        {
+          "attempt_id": "row-08",
+          "at_ms": 1797415680000,
+          "control": "ok",
+          "result": "pass",
+          "observed": "h3",
+          "headers_ms": 80,
+          "reason": "ok"
+        },
+        {
+          "attempt_id": "row-10",
+          "at_ms": 1797415800000,
+          "control": "ok",
+          "result": "pass",
+          "observed": "h2",
+          "headers_ms": 55,
+          "reason": "ok"
+        }
+      ]
+    },
+    {
+      "series_id": "demo-3",
+      "args_sha256": "30cd1bf3b860b5ea365f96bea89ece693392fe6555c339e0945e1ab9eeb6c59c",
+      "engine": "nfqws2",
+      "engine_version": "demo-1",
+      "dependencies_sha256": "c1f7617445b16e7700cc5398ecac5113af2fcfb1dbe46f947b543fa8b5455dc3",
+      "source": "client",
+      "path": "forward",
+      "binding": "unknown",
+      "context": {
+        "campaign": "demo-morning",
+        "environment": "lab-a",
+        "target": "video.example.invalid",
+        "probe": "page-2xx-v1",
+        "protocol": "h3",
+        "control_set": "controls-v1"
+      },
+      "attempts": [
+        {
+          "attempt_id": "row-12",
+          "at_ms": 1797415920000,
+          "control": "ok",
+          "result": "fail",
+          "observed": null,
+          "headers_ms": null,
+          "reason": "timeout"
+        }
+      ]
+    },
+    {
+      "series_id": "demo-4",
+      "args_sha256": "a21afae463b3716999ff9bbd3fb5e2177a32de0bbbe43469a6d361634c91fbd5",
+      "engine": "nfqws2",
+      "engine_version": "demo-1",
+      "dependencies_sha256": "c1f7617445b16e7700cc5398ecac5113af2fcfb1dbe46f947b543fa8b5455dc3",
+      "source": "client",
+      "path": "forward",
+      "binding": "owner_confirmed",
+      "context": {
+        "campaign": "demo-morning",
+        "environment": "lab-a",
+        "target": "video.example.invalid",
+        "probe": "page-2xx-v1",
+        "protocol": "h2",
+        "control_set": "controls-v1"
+      },
+      "attempts": [
+        {
+          "attempt_id": "row-04",
+          "at_ms": 1797415440000,
+          "control": "ok",
+          "result": "pass",
+          "observed": "h2",
+          "headers_ms": 160,
+          "reason": "ok"
+        }
+      ]
+    },
+    {
+      "series_id": "demo-5",
+      "args_sha256": "30cd1bf3b860b5ea365f96bea89ece693392fe6555c339e0945e1ab9eeb6c59c",
+      "engine": "nfqws2",
+      "engine_version": "demo-1",
+      "dependencies_sha256": "c1f7617445b16e7700cc5398ecac5113af2fcfb1dbe46f947b543fa8b5455dc3",
+      "source": "client",
+      "path": "forward",
+      "binding": "owner_confirmed",
+      "context": {
+        "campaign": "demo-morning",
+        "environment": "lab-a",
+        "target": "video.example.invalid",
+        "probe": "page-2xx-v1",
+        "protocol": "h2",
+        "control_set": "controls-v1"
+      },
+      "attempts": [
+        {
+          "attempt_id": "row-11",
+          "at_ms": 1797415860000,
+          "control": "ok",
+          "result": "fail",
+          "observed": "h2",
+          "headers_ms": 42,
+          "reason": "http_status"
+        }
+      ]
+    },
+    {
+      "series_id": "demo-6",
+      "args_sha256": "a21afae463b3716999ff9bbd3fb5e2177a32de0bbbe43469a6d361634c91fbd5",
+      "engine": "nfqws2",
+      "engine_version": "demo-1",
+      "dependencies_sha256": "c1f7617445b16e7700cc5398ecac5113af2fcfb1dbe46f947b543fa8b5455dc3",
+      "source": "router",
+      "path": "output",
+      "binding": "owner_confirmed",
+      "context": {
+        "campaign": "demo-morning",
+        "environment": "lab-a",
+        "target": "video.example.invalid",
+        "probe": "page-2xx-v1",
+        "protocol": "h3",
+        "control_set": "controls-v1"
+      },
+      "attempts": [
+        {
+          "attempt_id": "row-13",
+          "at_ms": 1797415980000,
+          "control": "unknown",
+          "result": "fail",
+          "observed": null,
+          "headers_ms": null,
+          "reason": "timeout"
+        }
+      ]
+    }
+  ]
+}

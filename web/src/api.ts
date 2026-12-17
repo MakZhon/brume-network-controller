@@ -1,4 +1,5 @@
 import { parseJournal, parseLive, parseRegistry, parseSites, type LiveFrame, type SiteFrame } from './monitoring/contract.ts'
+import { parseTrials } from './trials.ts'
 
 export type Observation<T> =
   | { state: 'known'; value: T }
@@ -148,6 +149,9 @@ async function request(path: string, signal?: AbortSignal) {
 }
 export async function strategies(run: string, signal: AbortSignal) {
   return parseRegistry(await request('/api/v1/strategies', signal), run)
+}
+export async function trials(run: string, signal: AbortSignal) {
+  return parseTrials(await request('/api/v1/trials', signal), run)
 }
 export async function siteHistory(frame: SiteFrame, signal: AbortSignal) {
   return parseJournal(await request('/api/v1/site-history', signal), frame)

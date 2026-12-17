@@ -76,6 +76,7 @@ pub fn internet(snapshots: Snapshots<Sites>) -> Router {
     let app = Router::new()
         .route("/api/v1/status", get(site_view))
         .route("/api/v1/strategies", get(site_view))
+        .route("/api/v1/trials", get(site_view))
         .route("/api/v1/site-history", get(site_view))
         .with_state((snapshots.clone(), run_id()));
     common(app, Feed::Internet(snapshots))
@@ -91,6 +92,7 @@ async fn site_view(
     }
     Ok(match uri.path() {
         "/api/v1/strategies" => site_reply(&run, &view.strategies),
+        "/api/v1/trials" => site_reply(&run, &view.strategies.trials),
         "/api/v1/site-history" => site_reply(&run, view.history()),
         _ => site_reply(&run, &view),
     })

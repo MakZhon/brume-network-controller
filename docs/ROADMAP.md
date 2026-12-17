@@ -44,7 +44,11 @@ Keep M2A–C on deterministic data and loopback only. Reserve optional capped ca
 **[M3A](M3A.md) implemented locally:** `make internet` reads saved `.args` copies and
 optional owner labels by SHA-256 at startup. The UI compares visible groups and
 keeps the last 30 WSL observations per site for this run. No profile attribution.
-[M3B and M3C](M3.md) remain planned. The following goals and acceptance gate apply to full M3:
+
+**[M3B](M3B.md) implemented locally:** read-only trial import, per-revision comparisons
+under matching conditions, explicit exclusions and browser-side JSON reports. Imported
+bindings are declarations, not device verification. [M3C](M3.md) remains planned.
+The following goals and acceptance gate apply to full M3:
 
 - Import profiles with engine-version metadata and hashes.
 - Keep a registry of previously successful profiles. Only compare results for equivalent targets, paths and transports. Inconclusive runs and common outages must not penalize a profile.

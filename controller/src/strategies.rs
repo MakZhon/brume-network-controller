@@ -1,4 +1,6 @@
 //! Read once at internet startup. Only this allowlisted projection survives.
+pub(crate) mod trials;
+
 use crate::engines::profiles::{self, Group};
 use aws_lc_rs::digest::{SHA256, digest};
 use data_encoding::HEXLOWER;
@@ -19,6 +21,8 @@ const LABELS_LIMIT: u64 = 64 * 1024;
 pub(crate) struct Registry {
     copies: Vec<CopyInfo>,
     warnings: BTreeSet<&'static str>,
+    #[serde(skip)]
+    pub(crate) trials: trials::Trials,
 }
 
 #[derive(Serialize)]
@@ -119,7 +123,10 @@ impl Registry {
         let mut registry = Self::default();
         let dir = directory(local).and_then(|base| directory(&pinned(&base).join("strategies")));
         match dir {
-            Ok(dir) => registry.scan(&dir),
+            Ok(dir) => {
+                registry.scan(&dir);
+                registry.trials = trials::Trials::load(&dir, &registry.copies);
+            }
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
             Err(_) => {
                 registry.warnings.insert("directory");

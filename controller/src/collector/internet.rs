@@ -298,6 +298,7 @@ mod tests {
             ("/api/v1/status", 200),
             ("/api/v1/status?url=ignored", 400),
             ("/api/v1/strategies?id=ignored", 400),
+            ("/api/v1/trials?id=ignored", 400),
             ("/api/v1/site-history?site=ignored", 400),
             ("/api/v1/health", 404),
             ("/api/v1/status", 200),
@@ -322,7 +323,13 @@ mod tests {
             view.publish(&collector.sender, cycle * 60);
         }
         let mut run = None;
-        for path in ["status", "strategies", "site-history", "site-history"] {
+        for path in [
+            "status",
+            "strategies",
+            "trials",
+            "site-history",
+            "site-history",
+        ] {
             // A clock publication and a read must both leave the journal alone.
             view.publish(&collector.sender, view.at_s + 1);
             let req = Request::get(format!("/api/v1/{path}"))
@@ -340,7 +347,14 @@ mod tests {
                     assert!(data.get("strategies").is_none());
                     assert!(data["sites"][0].get("history").is_none());
                 }
-                "strategies" => assert_eq!(data["copies"], serde_json::json!([])),
+                "strategies" => {
+                    assert_eq!(data["copies"], serde_json::json!([]));
+                    assert!(data.get("trials").is_none());
+                }
+                "trials" => {
+                    assert_eq!(data["invalid"], false);
+                    assert_eq!(data["conditions"], serde_json::json!([]));
+                }
                 _ => {
                     assert_eq!(data["snapshot_id"], view.snapshot_id);
                     assert_eq!(data["cycle"], 31);

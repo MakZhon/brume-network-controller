@@ -193,6 +193,7 @@ const pageResult = shape({
 const internetHeader = {
   api_version: oneOf('v1'), source: oneOf('internet'), run_id: text,
 }
+export { type Guard, type Value, shape, uint, nullable, list, oneOf, internetHeader, requireValid }
 const siteFrame = shape({
   ...internetHeader,
   data: shape({

@@ -3,6 +3,7 @@
   import { Copy, GitCompare, Layers, RefreshCw } from '@lucide/svelte'
   import { strategies } from './api'
   import { compare, filters, hostlist } from './internet'
+  import Trials from './Trials.svelte'
   import type { Registry, Strategy } from './monitoring/contract'
 
   let { run, error, loading, refresh }: {
@@ -123,6 +124,9 @@
         {:else}<p>Ручные метки совпадают.</p>{/if}
       </section>
     {/if}
+  {/if}
+  <Trials {run} {left} {right}/>
+  {#if copies.length}
     {#each visible as c (c.id)}
       {@const same = copies.filter(other => other !== c && other.sha256 === c.sha256)}
       <section class="card">
