@@ -10,11 +10,64 @@ use std::{
 const LIMIT: u64 = 512 * 1024;
 const MAX_ATTEMPTS: usize = 1000;
 
+// JSON v1 requires named objects and string enum tags. Derived Serde
+// implementations also accept positional arrays and {"pass": null}.
+// Constrain the wire types before decoding, retaining duplicate-field checks.
+struct Object<T>(T);
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Object<T> {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct Visitor<T>(std::marker::PhantomData<T>);
+        impl<'de, T: Deserialize<'de>> serde::de::Visitor<'de> for Visitor<T> {
+            type Value = Object<T>;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a JSON object")
+            }
+
+            fn visit_map<M: serde::de::MapAccess<'de>>(
+                self,
+                map: M,
+            ) -> Result<Self::Value, M::Error> {
+                T::deserialize(serde::de::value::MapAccessDeserializer::new(map)).map(Object)
+            }
+        }
+        d.deserialize_map(Visitor(std::marker::PhantomData))
+    }
+}
+
+fn object<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(d: D) -> Result<T, D::Error> {
+    Object::deserialize(d).map(|Object(value)| value)
+}
+
+fn objects<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Vec<T>, D::Error> {
+    Ok(Vec::<Object<T>>::deserialize(d)?
+        .into_iter()
+        .map(|o| o.0)
+        .collect())
+}
+
+fn tag<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(d: D) -> Result<T, D::Error> {
+    use serde::de::IntoDeserializer;
+    T::deserialize(String::deserialize(d)?.into_deserializer())
+}
+
+fn observed_protocol<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Protocol>, D::Error> {
+    use serde::de::IntoDeserializer;
+    Option::<String>::deserialize(d)?
+        .map(|s| Protocol::deserialize(s.into_deserializer()))
+        .transpose()
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Import {
     version: u8,
+    #[serde(deserialize_with = "tag")]
     dataset: Dataset,
+    #[serde(deserialize_with = "objects")]
     series: Vec<Series>,
 }
 
@@ -33,10 +86,15 @@ struct Series {
     engine: String,
     engine_version: String,
     dependencies_sha256: String,
+    #[serde(deserialize_with = "tag")]
     source: Source,
+    #[serde(deserialize_with = "tag")]
     path: Path,
+    #[serde(deserialize_with = "tag")]
     binding: Binding,
+    #[serde(deserialize_with = "object")]
     context: Context,
+    #[serde(deserialize_with = "objects")]
     attempts: Vec<Attempt>,
 }
 
@@ -47,6 +105,7 @@ struct Context {
     environment: String,
     target: String,
     probe: String,
+    #[serde(deserialize_with = "tag")]
     protocol: Protocol,
     control_set: String,
 }
@@ -116,13 +175,16 @@ enum Reason {
 struct Attempt {
     attempt_id: String,
     at_ms: u64,
+    #[serde(deserialize_with = "tag")]
     control: Control,
+    #[serde(deserialize_with = "tag")]
     result: Outcome,
     // Explicit null is meaningful; a missing field is a malformed import.
-    #[serde(deserialize_with = "Option::deserialize")]
+    #[serde(deserialize_with = "observed_protocol")]
     observed: Option<Protocol>,
     #[serde(deserialize_with = "Option::deserialize")]
     headers_ms: Option<u32>,
+    #[serde(deserialize_with = "tag")]
     reason: Reason,
 }
 
@@ -312,7 +374,7 @@ impl Trials {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Self::default(),
             Err(_) => return invalid,
         };
-        let Ok(input) = serde_json::from_slice::<Import>(&bytes) else {
+        let Ok(Object(input)) = serde_json::from_slice::<Object<Import>>(&bytes) else {
             return invalid;
         };
         if !input.valid() {
@@ -502,6 +564,24 @@ mod tests {
         let fixture = Fixture::new("invalid");
         let original: Value = serde_json::from_slice(&fs::read(fixture.file()).unwrap()).unwrap();
         for (path, value) in [
+            ("/dataset", json!({"owner":null})),
+            ("/series/0/attempts/0/result", json!({"pass":null})),
+            ("/series/0/attempts/0/observed", json!({"h3":null})),
+            (
+                "/series/0/attempts/0",
+                json!(["row-05", 1797415500000_u64, "ok", "pass", "h3", 140, "ok"]),
+            ),
+            (
+                "/series/0/context",
+                json!([
+                    "demo-morning",
+                    "lab-a",
+                    "video.example.invalid",
+                    "page-2xx-v1",
+                    "h3",
+                    "controls-v1"
+                ]),
+            ),
             ("/series/1/series_id", json!("demo-1")),
             ("/series/1/attempts/0/attempt_id", json!("row-01")),
             ("/series/0/context/target", json!("https://example.invalid")),

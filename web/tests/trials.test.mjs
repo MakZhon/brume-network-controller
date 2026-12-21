@@ -63,3 +63,21 @@ test('reject old runs, broken totals and unexpected fields before export; allow 
   first = false
   assert.deepEqual(await trials('current', signal), report().data)
 })
+
+test('median and latest success must match credited rows across series', () => {
+  const response = report()
+  const rev = response.data.conditions[1].revisions[0]
+  const pass = rev.series[0].attempts[0]
+  rev.series.push({ series_id: 'more', binding: 'owner_confirmed', attempts: [
+    { ...pass, attempt_id: 'late', at_ms: 25, headers_ms: 11 },
+    { ...pass, attempt_id: 'early', at_ms: 10, headers_ms: 9 },
+    { ...pass, attempt_id: 'mid', at_ms: 19, headers_ms: 4 },
+  ] })
+  Object.assign(rev.totals, { total: 5, successes: 4, median_headers_ms: 6.5, last_success_ms: 25 })
+  assert.doesNotThrow(() => parseTrials(response, 'current'))
+  rev.totals.median_headers_ms = 99999
+  assert.throws(() => parseTrials(response, 'current'), InvalidFrame)
+  rev.totals.median_headers_ms = 6.5
+  rev.totals.last_success_ms = 30 // excluded protocol mismatch
+  assert.throws(() => parseTrials(response, 'current'), InvalidFrame)
+})

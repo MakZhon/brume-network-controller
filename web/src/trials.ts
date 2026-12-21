@@ -57,7 +57,9 @@ export function parseTrials(input: unknown, run: string): Trials {
     requireValid(revisions.length && new Set(revisions.map(r => r.args_sha256)).size === revisions.length)
     for (const { series, totals: t } of revisions) {
       requireValid(series.length)
-      let passes = 0, failures = 0, excluded = 0
+      const times: number[] = []
+      let lastSuccess: number | null = null
+      let failures = 0, excluded = 0
       for (const s of series) {
         requireValid(!seriesIds.has(s.series_id))
         seriesIds.add(s.series_id)
@@ -76,15 +78,22 @@ export function parseTrials(input: unknown, run: string): Trials {
             requireValid(s.binding === 'owner_confirmed' && a.control === 'ok' && a.result !== 'skipped'
               && (key.series_source === 'client') === (key.path === 'forward')
               && (!a.observed || a.observed === key.context.protocol))
-            if (a.result === 'pass') passes++
-            else failures++
+            if (a.result === 'pass') {
+              requireValid(a.headers_ms !== null)
+              times.push(a.headers_ms)
+              lastSuccess = Math.max(lastSuccess ?? 0, a.at_ms)
+            } else failures++
           }
         }
       }
+      times.sort((a, b) => a - b)
+      const passes = times.length
+      const mid = Math.floor(passes / 2)
+      const median = passes ? (times[Math.floor((passes - 1) / 2)] + times[mid]) / 2 : null
       const n = passes + failures
       requireValid(t.total === n + excluded && t.successes === passes && t.failures === failures && t.excluded === excluded
         && (n ? t.success_percent !== null && Math.abs(t.success_percent - 100 * passes / n) < 1e-9 : t.success_percent === null)
-        && (t.median_headers_ms === null) === !passes && (t.last_success_ms === null) === !passes)
+        && t.median_headers_ms === median && t.last_success_ms === lastSuccess)
     }
   }
   requireValid(data.unmatched_attempts === unmatched)
