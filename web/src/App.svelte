@@ -9,6 +9,7 @@
   import Live from './Live.svelte'
   import Internet from './Internet.svelte'
   import Strategies from './Strategies.svelte'
+  import Management from './Management.svelte'
   import { engineLabel, queueLabel, time } from './display'
   import Overview from './Overview.svelte'
   import System from './System.svelte'
@@ -22,6 +23,7 @@
     { name: 'Журнал', icon: History, title: 'Журнал снимков' },
   ]
   let tab = $state(0)
+  let managing = $state(false)
   let showStrategies = $state(false)
   let visitedStrategies = $state(false)
   let manualRead = $state(0)
@@ -46,6 +48,10 @@
     try {
       const data = !snapshot && scenario === 'running' ? await current() : await loadStatus(scenario)
       if (live && live.source !== data.source) throw new Error('Источник изменился')
+      if (data.source === 'manage-local') {
+        managing = true
+        return
+      }
       error = ''
       if (data.source === 'mock') {
         live = undefined
@@ -65,7 +71,7 @@
 
   onMount(refresh)
 
-  const pollMs = $derived(snapshot ? 0 : live?.source === 'internet' ? sitePollMs(live.data) : 1500)
+  const pollMs = $derived(snapshot || managing ? 0 : live?.source === 'internet' ? sitePollMs(live.data) : 1500)
   $effect(() => {
     if (!pollMs) return
     function poll() {
@@ -97,7 +103,9 @@
       <span>Brume</span><span class="byline">Network Controller</span>
     </div>
     <nav aria-label="Разделы">
-      {#if live?.source === 'internet'}
+      {#if managing}
+        <span><Layers size={17}/> Стратегии</span>
+      {:else if live?.source === 'internet'}
         <button aria-current={!showStrategies ? 'page' : undefined} onclick={() => showStrategies = false}>
           <Globe size={17}/>Интернет
         </button>
@@ -114,6 +122,9 @@
       {/if}
     </nav>
     <div class="mode">
+      {#if managing}
+        <span class="mock"><FlaskConical size={16}/> Стенд</span>
+      {:else}
       <span class="lock"><LockKeyhole size={15} />Только чтение</span>
       {#if live?.source === 'internet'}
         <span class="mock">Linux / WSL · IPv4</span>
@@ -134,12 +145,15 @@
           </select>
         </label>
       {/if}
+      {/if}
     </div>
   </div>
 </header>
 
 <main class="container">
-  {#if live?.source === 'internet'}
+  {#if managing}
+    <Management/>
+  {:else if live?.source === 'internet'}
     {#key live.run_id}
       <div hidden={showStrategies}>
         <Internet frame={live} {error} {loading} {refresh} {manualRead} active={!showStrategies}/>

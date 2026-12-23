@@ -47,7 +47,13 @@ keeps the last 30 WSL observations per site for this run. No profile attribution
 
 **[M3B](M3B.md) implemented locally:** read-only trial import, per-revision comparisons
 under matching conditions, explicit exclusions and browser-side JSON reports. Imported
-bindings are declarations, not device verification. [M3C](M3.md) remains planned.
+bindings are declarations, not device verification.
+
+**[M3C](M3C.md) implemented on an isolated local stand:** `make manage` enables
+authenticated preview, manual switching, confirmation and independent timed recovery
+of a local pointer. No engine runs. The next hardware check requires separate
+authorization for read-only observation. Process ownership, effective configuration,
+procd recovery across reboot, LAN client validation and supervised media trials remain open.
 The following goals and acceptance gate apply to full M3:
 
 - Import profiles with engine-version metadata and hashes.

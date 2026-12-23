@@ -170,8 +170,9 @@ export async function loadStatus(scenario: Scenario): Promise<Snapshot> {
   return mock(await request(`/api/v1/status?scenario=${scenario}`), scenario)
 }
 
-export async function current(): Promise<LiveFrame | SiteFrame | Snapshot> {
+export async function current(): Promise<LiveFrame | SiteFrame | Snapshot | { source: 'manage-local' }> {
   const data = await request('/api/v1/status')
+  if (data?.source === 'manage-local' && data.api_version === 'v1') return { source: 'manage-local' }
   if (data?.source === 'internet') return parseSites(data)
   return data?.source === 'mock' ? mock(data, 'running') : parseLive(data)
 }

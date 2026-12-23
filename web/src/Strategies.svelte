@@ -4,6 +4,7 @@
   import { strategies } from './api'
   import { compare, filters, hostlist } from './internet'
   import Trials from './Trials.svelte'
+  import Differences from './Differences.svelte'
   import type { Registry, Strategy } from './monitoring/contract'
 
   let { run, error, loading, refresh }: {
@@ -114,13 +115,13 @@
         {#if !diff.available}
           <p>Сравнение групп недоступно: не удалось разобрать один из файлов.</p>
         {:else if diff.fields.length}
-          {@render differences(diff.fields)}
+          <Differences rows={diff.fields}/>
         {:else if left.sha256 !== right.sha256}
           <p>Файлы различаются за пределами показанных полей</p>
         {/if}
         {#if diff.labels.length}
           <h3>Различия ручных меток</h3>
-          {@render differences(diff.labels)}
+          <Differences rows={diff.labels}/>
         {:else}<p>Ручные метки совпадают.</p>{/if}
       </section>
     {/if}
@@ -165,19 +166,6 @@
     <footer><span>Фильтр UDP не подтверждает HTTP/3. Содержимое списков, Lua и бинарника не проверяется.</span></footer>
   {/if}
 {/if}
-
-{#snippet differences(rows: ReturnType<typeof compare>['fields'])}
-  <div class="table-wrap">
-    <table>
-      <thead><tr><th>Изменения</th><th>Было</th><th>Стало</th></tr></thead>
-      <tbody>
-        {#each rows as row}
-          <tr><th scope="row">{row.field}</th><td>{row.before}</td><td>{row.after}</td></tr>
-        {/each}
-      </tbody>
-    </table>
-  </div>
-{/snippet}
 
 <style>
   .card { margin: var(--gap) 0; overflow-wrap: anywhere }

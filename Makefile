@@ -2,7 +2,10 @@
 export PATH := $(PATH):$(HOME)/.cargo/bin:$(HOME)/.local/node22/bin:$(HOME)/.local/bin
 CARGO_MANIFEST := --manifest-path controller/Cargo.toml
 
-.PHONY: dev lab internet brume test lint build web-build
+.PHONY: dev lab internet manage brume test lint build web-build
+
+manage: web-build
+	BNC_MODE=manage-local cargo run $(CARGO_MANIFEST) --locked --features dashboard
 
 dev: web-build
 	BNC_MODE=mock cargo run $(CARGO_MANIFEST) --locked --features dashboard

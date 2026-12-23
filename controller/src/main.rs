@@ -15,7 +15,9 @@ const HTTP_DRAIN: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Error)]
 enum StartupError {
-    #[error("Expected BNC_MODE=mock, internet, openwrt or lab (requires feature lab)")]
+    #[error(
+        "Expected BNC_MODE=mock, internet, manage-local, openwrt or lab (requires feature lab)"
+    )]
     Mode,
     #[error("Internet mode (examples/internet.json, system CA): {0}")]
     Internet(&'static str),
@@ -36,7 +38,8 @@ enum StartupError {
 }
 
 fn listen_address(mode: &str, address: &str) -> Result<SocketAddrV4, StartupError> {
-    if !matches!(mode, "mock" | "openwrt" | "internet") && !(cfg!(feature = "lab") && mode == "lab")
+    if !matches!(mode, "mock" | "openwrt" | "internet" | "manage-local")
+        && !(cfg!(feature = "lab") && mode == "lab")
     {
         return Err(StartupError::Mode);
     }
@@ -49,6 +52,12 @@ fn listen_address(mode: &str, address: &str) -> Result<SocketAddrV4, StartupErro
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
+    if env::args_os().nth(1).as_deref() == Some("--m3c-recover".as_ref()) {
+        if brume_controller::management::recover().is_err() {
+            std::process::exit(1);
+        }
+        return;
+    }
     tracing_subscriber::fmt().with_target(false).init();
     if let Err(error) = serve().await {
         tracing::error!("{error}");
@@ -62,6 +71,16 @@ async fn serve() -> Result<(), StartupError> {
     let addr = listen_address(&mode.to_string_lossy(), &address.to_string_lossy())?;
     let listener = TcpListener::bind(addr).await?;
     let (app, collector) = match mode.to_str() {
+        Some("manage-local") => {
+            let routes =
+                tokio::task::spawn_blocking(move || brume_controller::management::start(addr))
+                    .await??;
+            tracing::info!("Local stand http://{addr} · read token privately: cat local/m3c/token");
+            axum::serve(listener, api::manage(routes))
+                .with_graceful_shutdown(shutdown_signal())
+                .await?;
+            return Ok(());
+        }
         Some("internet") => {
             let sites = Internet::load().await.map_err(StartupError::Internet)?;
             (api::internet(sites.subscribe()), Worker::Sites(sites))

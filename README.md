@@ -1,5 +1,13 @@
 # Brume Network Controller (BNC)
 
+**M3C · Локальный стенд · Brume не изменяется.** В WSL запустите `make manage`,
+откройте **http://127.0.0.1:8787/** → «Стратегии → Управление». Во втором терминале
+из корня проекта прочитайте `cat local/m3c/token` и введите токен на странице.
+Не публикуйте его. На чистом стенде сравните `demo-v1` и `demo-v2`. Смена
+записывается в `local/m3c/`, через 60 секунд без подтверждения отдельный процесс
+возвращает базу. Движок имитируется, проверок сайтов нет.
+[Демонстрация, ограничения и восстановление](docs/M3C.md).
+
 **M3B — `make internet` → http://127.0.0.1:8787/**. На вкладке «Стратегии» выберите
 «Было» и «Стало» → «Испытания». Для сравнения сохранённых ревизий положите готовый
 журнал `trials.json` рядом с `.args` в `local/strategies/` до старта. Видны результаты
@@ -61,7 +69,7 @@ cargo run --locked --manifest-path controller/Cargo.toml
 npm --prefix web run dev
 ```
 
-`BNC_MODE` принимает `mock` (по умолчанию), `internet`, `lab` (с feature `lab`) и `openwrt`.
+`BNC_MODE` принимает `mock` (по умолчанию), `internet`, `lab` (с feature `lab`), `manage-local` и `openwrt`.
 Во всех режимах допустим только `BNC_LISTEN=127.0.0.1:<порт>` (по умолчанию `8787`).
 Для отдельного Vite используйте стандартный порт API. `examples/config.example.yaml` — эскиз, YAML не загружается.
 
@@ -138,7 +146,7 @@ BNC_SCENARIO=multi_service ./controller/target/release/brume-controller
 
 ```bash
 make lint   # cargo fmt --check, cargo clippy --all-targets -- -D warnings, svelte-check
-make test   # cargo test и тесты Node
+RUST_TEST_THREADS=1 make test   # cargo test (включая 60 с возврата M3C) и тесты Node
 make build  # npm run build + release со встроенным UI для текущей WSL
 ./controller/target/release/brume-controller
 ```

@@ -1,4 +1,5 @@
 //! Read once at internet startup. Only this allowlisted projection survives.
+pub mod management;
 pub(crate) mod trials;
 
 use crate::engines::profiles::{self, Group};
@@ -114,6 +115,25 @@ fn valid_id(id: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
 }
 
+fn projection(id: String, bytes: &[u8]) -> CopyInfo {
+    let parsed = std::str::from_utf8(bytes)
+        .ok()
+        .and_then(|s| profiles::parse(s).ok());
+    let (parse, groups) = match parsed {
+        Some(p) => (if p.partial { "partial" } else { "recognized" }, p.groups),
+        None => ("unavailable", Vec::new()),
+    };
+    CopyInfo {
+        id,
+        sha256: HEXLOWER.encode(digest(&SHA256, bytes).as_ref()),
+        engine: "nfqws2",
+        source: "local",
+        parse,
+        groups,
+        labels: Labels::default(),
+    }
+}
+
 impl Registry {
     pub(crate) fn load() -> Self {
         Self::from_local(Path::new("local"))
@@ -136,6 +156,10 @@ impl Registry {
     }
 
     fn scan(&mut self, dir: &File) {
+        self.scan_copies(dir, true)
+    }
+
+    fn scan_copies(&mut self, dir: &File, with_labels: bool) {
         let Ok(entries) = fs::read_dir(pinned(dir)) else {
             self.warnings.insert("directory");
             return;
@@ -160,22 +184,20 @@ impl Registry {
                 self.warnings.insert("limit");
             }
         }
-        let labels = self.read_labels(dir);
+        let labels = if with_labels {
+            self.read_labels(dir)
+        } else {
+            BTreeMap::new()
+        };
         for id in ids {
             let Ok(bytes) = bounded(dir, &format!("{id}.args"), ARGS_LIMIT) else {
                 self.warnings.insert("file");
                 continue;
             };
-            let sha256 = HEXLOWER.encode(digest(&SHA256, &bytes).as_ref());
-            let parsed = std::str::from_utf8(&bytes)
-                .ok()
-                .and_then(|s| profiles::parse(s).ok());
-            let (parse, groups) = match parsed {
-                Some(p) => (if p.partial { "partial" } else { "recognized" }, p.groups),
-                None => ("unavailable", Vec::new()),
-            };
+            let mut copy = projection(id, &bytes);
+            let groups = &copy.groups;
             let labels = labels
-                .get(&sha256)
+                .get(&copy.sha256)
                 .and_then(|value| {
                     let valid = Labels::deserialize(value)
                         .ok()
@@ -186,15 +208,8 @@ impl Registry {
                     valid
                 })
                 .unwrap_or_default();
-            self.copies.push(CopyInfo {
-                id,
-                sha256,
-                engine: "nfqws2",
-                source: "local",
-                parse,
-                groups,
-                labels,
-            });
+            copy.labels = labels;
+            self.copies.push(copy);
         }
     }
 

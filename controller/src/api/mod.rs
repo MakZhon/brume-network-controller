@@ -117,6 +117,7 @@ fn site_reply(run_id: &str, data: impl Serialize) -> Response {
 
 #[derive(Clone)]
 enum Feed {
+    Management,
     Monitor(Snapshots),
     Internet(Snapshots<Sites>),
 }
@@ -124,16 +125,34 @@ enum Feed {
 impl Feed {
     fn source(&self) -> &'static str {
         match self {
+            Self::Management => "manage-local",
             Self::Monitor(rx) => rx.borrow().source(),
             Self::Internet(_) => "internet",
         }
     }
     fn snapshot_id(&self) -> u64 {
         match self {
+            Self::Management => 0,
             Self::Monitor(rx) => rx.borrow().snapshot_id,
             Self::Internet(rx) => rx.borrow().snapshot_id,
         }
     }
+}
+
+pub fn manage(routes: Router) -> Router {
+    common(
+        Router::new().route(
+            "/api/v1/status",
+            get(async || Json(serde_json::json!({"source":"manage-local","api_version":"v1"}))),
+        ),
+        Feed::Management,
+    )
+    .merge(routes)
+    .layer(axum::middleware::map_response(async |mut response: Response| {
+        response.headers_mut().insert(header::CONTENT_SECURITY_POLICY,
+            "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'".parse().unwrap());
+        response
+    }))
 }
 
 fn common(app: Router<Feed>, feed: Feed) -> Router {

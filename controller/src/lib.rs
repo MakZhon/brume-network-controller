@@ -7,3 +7,4 @@ mod measure;
 pub mod platform;
 mod store;
 mod strategies;
+pub use strategies::management;
