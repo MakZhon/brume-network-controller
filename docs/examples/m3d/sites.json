@@ -1,0 +1,8 @@
+{
+  "interval_s": 60,
+  "ui_polls_per_minute": 12,
+  "sites": [
+    {"id":"example","label":"Example","url":"https://example.org/"},
+    {"id":"youtube","label":"YouTube","url":"https://www.youtube.com/"}
+  ]
+}

@@ -1,4 +1,4 @@
-import { parseJournal, parseLive, parseRegistry, parseSites, type LiveFrame, type SiteFrame } from './monitoring/contract.ts'
+import { parseJournal, parseLive, parseRegistry, parseRouterSites, parseSites, type LiveFrame, type SiteFrame } from './monitoring/contract.ts'
 import { parseTrials } from './trials.ts'
 
 export type Observation<T> =
@@ -155,6 +155,9 @@ export async function trials(run: string, signal: AbortSignal) {
 }
 export async function siteHistory(frame: SiteFrame, signal: AbortSignal) {
   return parseJournal(await request('/api/v1/site-history', signal), frame)
+}
+export async function routerSites(run: string, signal: AbortSignal) {
+  return parseRouterSites(await request('/api/v1/sites', signal), run)
 }
 
 function mock(snapshot: Snapshot, scenario: Scenario): Snapshot {

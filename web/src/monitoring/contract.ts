@@ -181,7 +181,7 @@ const attempt = shape({
 })
 const observationFields = {
   measured_at_ms: positive, dns_ms: uint,
-  dns_error: nullable(oneOf('dns_timeout', 'dns_error', 'resolver_unavailable', 'no_ipv4', 'non_public')),
+  dns_error: nullable(oneOf('dns_timeout', 'dns_error', 'resolver_unavailable', 'getent_unavailable', 'no_ipv4', 'non_public')),
 }
 const pageResult = shape({
   ...observationFields, finished_at_s: uint,
@@ -194,14 +194,26 @@ const internetHeader = {
   api_version: oneOf('v1'), source: oneOf('internet'), run_id: text,
 }
 export { type Guard, type Value, shape, uint, nullable, list, oneOf, internetHeader, requireValid }
-const siteFrame = shape({
-  ...internetHeader,
-  data: shape({
+const siteData = shape({
     snapshot_id: positive, at_s: uint, interval_s: positive, cycle: uint, running: bool,
     ui_polls_per_minute: (v): v is number | undefined => v === undefined || (uint(v) && v <= 60),
     sites: list(shape({ id: text, label: text, host: text, measurement: nullable(pageResult) })),
-  }),
 })
+const siteFrame = shape({ ...internetHeader, data: siteData })
+const routerFrame = shape({
+  api_version: oneOf('v1'), source: oneOf('openwrt'), run_id: text,
+  state: oneOf('disabled', 'error', 'waiting', 'data'), error: nullable(text), data: nullable(siteData),
+})
+export function parseRouterSites(input: unknown, run: string) {
+  requireValid(routerFrame(input) && input.run_id === run)
+  requireValid((input.state === 'error') === !!input.error
+    && (input.state === 'waiting' || input.state === 'data') === !!input.data)
+  if (input.data) {
+    validatePages(input.data)
+    requireValid((input.state === 'data') === input.data.sites.some(s => s.measurement))
+  }
+  return input
+}
 export type SiteFrame = Value<typeof siteFrame>
 export type PageAttempt = Value<typeof attempt>
 // Older controllers omit the setting. Zero explicitly means manual refresh.
@@ -212,12 +224,16 @@ export function sitePollMs(data: SiteFrame['data']): number {
 
 export function parseSites(input: unknown): SiteFrame {
   requireValid(siteFrame(input))
-  const { sites, interval_s, at_s } = input.data
+  validatePages(input.data)
+  return input
+}
+function validatePages(data: SiteFrame['data']) {
+  const { sites, interval_s, at_s } = data
   requireValid(sites.length > 0 && sites.length <= 12 && interval_s >= 60 && interval_s <= 3600
     && new Set(sites.map(s => s.id)).size === sites.length)
   for (const { measurement: m } of sites) {
     if (!m) continue
-    requireValid(m.cycle === undefined || m.cycle <= input.data.cycle)
+    requireValid(m.cycle === undefined || m.cycle <= data.cycle)
     requireValid(m.finished_at_s <= at_s && m.measured_at_ms <= 8640000000000000)
     if (m.dns_error) {
       requireValid(!m.address && !m.tcp && !m.h3)
@@ -238,7 +254,6 @@ export function parseSites(input: unknown): SiteFrame {
           && a.tcp_ms !== null && a.tls_ms !== null)
     }
   }
-  return input
 }
 
 const brief = shape(summaryFields)
@@ -329,6 +344,7 @@ export function parseRegistry(input: unknown, run: string): Registry {
 }
 
 const memory = shape({ total_kib: positive, used_kib: uint })
+const disk = observed(shape({ partial: bool, groups: list(group) }))
 const device = shape({
   source: oneOf('linux', 'openwrt'), model: observed(text), os: observed(text),
   default_route: observed(text), interfaces: observed(list(text)),
@@ -342,6 +358,7 @@ const device = shape({
     processes: observed(list(shape({ pid: positive }))),
   }),
   args: observed(bool), profiles: observed(list(list(oneOf('TCP', 'UDP')))),
+  disk: (v): v is Value<typeof disk> | undefined => v === undefined || disk(v),
   listener: observed(bool),
   firewall: shape({
     state: oneOf('unknown', 'present', 'absent'), queue: (v): v is 200 => v === 200,

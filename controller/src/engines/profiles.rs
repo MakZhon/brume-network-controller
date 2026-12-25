@@ -2,13 +2,13 @@
 use crate::domain::{InspectError::*, Reading};
 use serde::Serialize;
 
-#[derive(Serialize)]
+#[derive(Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct Filter {
     pub protocol: &'static str,
     port: Option<u16>,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct Group {
     number: usize,
     pub filters: Vec<Filter>,
@@ -25,6 +25,7 @@ impl Group {
     }
 }
 
+#[derive(Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct Profiles {
     pub groups: Vec<Group>,
     pub partial: bool,

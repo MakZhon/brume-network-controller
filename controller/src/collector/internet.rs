@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashSet, VecDeque},
     io::Read,
+    path::PathBuf,
     sync::Arc,
     time::Duration,
 };
@@ -78,6 +79,10 @@ pub struct Sites {
 }
 
 impl Sites {
+    pub(crate) fn waiting(&self) -> bool {
+        self.sites.iter().all(|s| s.measurement.is_none())
+    }
+
     fn finish(&mut self, index: usize, report: Report, finished_at_s: u64) {
         let row = &mut self.sites[index];
         let measured_at_ms = timestamp();
@@ -139,9 +144,24 @@ pub struct Internet {
 
 impl Internet {
     pub async fn load() -> Result<Self, &'static str> {
-        tokio::task::spawn_blocking(|| {
-            let file =
-                std::fs::File::open("examples/internet.json").map_err(|_| "config unavailable")?;
+        Self::from_file("examples/internet.json".into(), Registry::load).await
+    }
+
+    pub async fn openwrt(path: PathBuf) -> Result<Self, &'static str> {
+        if !path.is_absolute() {
+            return Err("BNC_SITES: нужен абсолютный путь");
+        }
+        Self::from_file(path, Registry::default).await
+    }
+
+    async fn from_file(path: PathBuf, registry: fn() -> Registry) -> Result<Self, &'static str> {
+        tokio::task::spawn_blocking(move || {
+            use std::os::unix::fs::OpenOptionsExt;
+            let file = std::fs::File::options()
+                .read(true)
+                .custom_flags(libc::O_NONBLOCK)
+                .open(path)
+                .map_err(|_| "config unavailable")?;
             if !file
                 .metadata()
                 .is_ok_and(|m| m.is_file() && m.len() <= 65536)
@@ -150,7 +170,7 @@ impl Internet {
             }
             let config =
                 serde_json::from_reader(file.take(65537)).map_err(|_| "invalid JSON or fields")?;
-            Self::new(config, Client::system()?, Registry::load())
+            Self::new(config, Client::system()?, registry())
         })
         .await
         .map_err(|_| "cannot load settings")?
@@ -260,6 +280,59 @@ mod tests {
         http::Request,
     };
     use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn openwrt_sites_are_optional_and_reads_never_sample() {
+        use crate::collector::{Collector, Mode};
+        let device = Collector::live(Mode::Openwrt).await.unwrap();
+        let config =
+            serde_json::from_str(include_str!("../../../docs/examples/m3d/sites.json")).unwrap();
+        let client = Client::new(&rustls::RootCertStore::empty()).unwrap();
+        let collector = Internet::new(config, client, Registry::default()).unwrap();
+        assert!(Internet::openwrt("relative.json".into()).await.is_err());
+        for (feed, expected) in [
+            (Ok(None), "disabled"),
+            (Err("no_roots"), "error"),
+            (Ok(Some(collector.subscribe())), "waiting"),
+        ] {
+            let app = crate::api::openwrt(device.subscribe(), feed);
+            let read = |path: &'static str| {
+                let app = app.clone();
+                async move {
+                    let res = app
+                        .oneshot(Request::get(path).body(Body::empty()).unwrap())
+                        .await
+                        .unwrap();
+                    assert_eq!(res.status(), if path.contains('?') { 400 } else { 200 });
+                    let bytes = to_bytes(res.into_body(), 65536).await.unwrap();
+                    serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()
+                }
+            };
+            let status = read("/api/v1/status").await;
+            let first = read("/api/v1/sites").await;
+            assert_eq!(first["state"], expected);
+            assert_eq!(first["run_id"], status["run_id"]);
+            read("/api/v1/sites?url=ignored").await;
+            if expected == "waiting" {
+                let mut view = collector.sender.borrow().as_ref().clone();
+                view.cycle = 1;
+                view.finish(0, Report::fixture(false), 1);
+                view.publish(&collector.sender, 1);
+                let a = read("/api/v1/sites").await;
+                assert_eq!(a, read("/api/v1/sites").await);
+                assert_eq!(a["state"], "data");
+                let m = &a["data"]["sites"][0]["measurement"];
+                assert_eq!(m["tcp"]["status"], 200);
+                assert_eq!(m["h3"]["error"], "quic_timeout");
+                view.finish(0, Report::fixture(true), 61);
+                view.publish(&collector.sender, 61);
+                let b = read("/api/v1/sites").await;
+                let m = &b["data"]["sites"][0]["measurement"];
+                assert_eq!(m["dns_error"], "dns_timeout");
+                assert!(m["tcp"].is_null());
+            }
+        }
+    }
 
     #[test]
     fn ui_polling_does_not_change_the_site_schedule() {

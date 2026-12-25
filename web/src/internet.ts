@@ -1,4 +1,4 @@
-import type { Group, JournalEntry, Strategy } from './monitoring/contract.ts'
+import type { Group, JournalEntry, PageAttempt, Strategy } from './monitoring/contract.ts'
 
 export function headers(entries: JournalEntry[], transport: 'tcp' | 'h3') {
   let started = 0, received = 0
@@ -41,4 +41,15 @@ export function compare(left: Strategy, right: Strategy) {
     diff(labels, `${name} · назначение`, x?.purpose, y?.purpose)
   }
   return { fields, labels, available }
+}
+
+// Use the collector's clock for age at receipt and a browser-local delta afterwards.
+export function deviceFreshness(at: number, measured: number | null, elapsedMs: number, unavailable: boolean) {
+  const age = at - (measured ?? at) + Math.max(0, Math.floor(elapsedMs / 1000))
+  return { age, stale: measured === null || unavailable || age >= 15 }
+}
+
+export function highlightStatus(attempt: Pick<PageAttempt, 'status' | 'error'>, stale: boolean) {
+  return !stale && attempt.error === null && attempt.status !== null
+    && attempt.status >= 200 && attempt.status < 300
 }

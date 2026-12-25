@@ -1,8 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { InvalidFrame, parseJournal, parseRegistry, parseSites, sitePollMs } from '../src/monitoring/contract.ts'
+import { InvalidFrame, parseJournal, parseRegistry, parseRouterSites, parseSites, sitePollMs } from '../src/monitoring/contract.ts'
 import { siteHistory, strategies } from '../src/api.ts'
-import { compare, headers } from '../src/internet.ts'
+import { compare, headers, deviceFreshness, highlightStatus } from '../src/internet.ts'
 
 export function sites() {
   const tcp = { requested: 'h2,http/1.1', alpn: 'h2', version: 'h2', status: 200, error: null,
@@ -36,6 +36,15 @@ test('page observations keep H2 status separate from H3 timeout and skip both on
     edit(changed)
     assert.throws(() => parseSites(changed), InvalidFrame)
   }
+})
+
+test('router pages require matching run and distinguish source errors from data', () => {
+  const frame = { ...sites(), source: 'openwrt', state: 'data', error: null }
+  assert.equal(parseRouterSites(frame, 'local'), frame)
+  assert.throws(() => parseRouterSites(frame, 'other'), InvalidFrame)
+  assert.throws(() => parseRouterSites({ ...frame, state: 'waiting' }, 'local'), InvalidFrame)
+  assert.throws(() => parseRouterSites({ ...frame, error: 'no_roots' }, 'local'), InvalidFrame)
+  assert.equal(parseRouterSites({ ...frame, data: null, state: 'error', error: 'no_roots' }, 'local').error, 'no_roots')
 })
 
 test('site polling is optional, bounded and independent of the measurement interval', () => {
@@ -132,4 +141,22 @@ test('the same site and cycle must agree across status and journal, even after a
   page.entries[1].tcp.status = 200
   dns.entries[0].dns_error = 'no_ipv4'
   assert.throws(() => parseJournal(reply, frame), InvalidFrame)
+})
+
+test('device freshness accounts for missed updates and failed API reads', () => {
+  assert.deepEqual(deviceFreshness(9, 5, 10999, false), { age: 14, stale: false })
+  assert.deepEqual(deviceFreshness(9, 5, 11000, false), { age: 15, stale: true })
+  assert.deepEqual(deviceFreshness(5, 5, 50, true), { age: 0, stale: true })
+  assert.deepEqual(deviceFreshness(6, 5, 0, false), { age: 1, stale: false })
+  assert.equal(deviceFreshness(0, null, 0, false).stale, true)
+})
+
+test('headers alone stay visible but do not highlight a failed GET', () => {
+  const { tcp } = sites().data.sites[0].measurement
+  assert.equal(highlightStatus(tcp, false), true)
+  assert.equal(highlightStatus(tcp, true), false)
+  for (const error of ['body_timeout', 'body', 'version']) {
+    assert.equal(highlightStatus({ ...tcp, error, prefix_bytes: null }, false), false)
+  }
+  assert.equal(highlightStatus({ ...tcp, status: 403 }, false), false)
 })

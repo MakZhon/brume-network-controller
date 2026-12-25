@@ -122,19 +122,76 @@ fn select_address(output: &[u8]) -> Result<Ipv4Addr> {
     Err(reason)
 }
 
-// Use Linux NSS through getent: unlike a blocking getaddrinfo worker this
-// lookup can be terminated on timeout, including during process shutdown.
+fn dig_address(output: &[u8]) -> Result<Ipv4Addr> {
+    let lines = std::str::from_utf8(output).map_err(|_| "dns_error")?;
+    let header = lines
+        .lines()
+        .find(|line| line.starts_with(";; ->>HEADER<<-"));
+    if !header.is_some_and(|line| line.contains("status: NOERROR,")) {
+        return Err("dns_error");
+    }
+    let mut reason = "no_ipv4";
+    for line in lines.lines().filter(|line| !line.starts_with(';')) {
+        let mut fields = line.split_whitespace().skip(2);
+        if fields.next() == Some("IN") && fields.next() == Some("A") {
+            let ip = fields
+                .next()
+                .and_then(|s| s.parse().ok())
+                .ok_or("dns_error")?;
+            if public(ip) {
+                return Ok(ip);
+            }
+            reason = "non_public";
+        }
+    }
+    Err(reason)
+}
+
+#[test]
+fn dig_requires_success_and_selects_only_public_a_records() {
+    let answer = b";; ->>HEADER<<- opcode: QUERY, status: NOERROR, id: 1\nx. 60 IN CNAME y.\ny. 30 IN A 127.0.0.1\ny. 30 IN A 8.8.8.8";
+    assert_eq!(dig_address(answer), Ok(Ipv4Addr::new(8, 8, 8, 8)));
+    assert_eq!(
+        dig_address(b";; ->>HEADER<<- status: SERVFAIL,\nx. 30 IN A 8.8.8.8"),
+        Err("dns_error")
+    );
+    assert_eq!(
+        dig_address(b";; ->>HEADER<<- status: NOERROR,\nx. 30 IN A 10.0.0.1"),
+        Err("non_public")
+    );
+}
+
+// Only fall back on a missing executable, never retry a failed DNS lookup.
 async fn resolve(host: &str) -> Result<Ipv4Addr> {
-    let mut child = Command::new("/usr/bin/getent")
-        .arg("ahostsv4")
-        .arg(format!("{host}."))
-        .env_clear()
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .stdout(Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
-        .map_err(|_| "resolver_unavailable")?;
+    let name = format!("{host}.");
+    let spawn = |cmd: &mut Command| {
+        cmd.env_clear()
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .stdout(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+    };
+    let (mut child, dig) = match spawn(Command::new("/usr/bin/getent").args(["ahostsv4", &name])) {
+        Ok(child) => (child, false),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let child = spawn(Command::new("/usr/bin/dig").args([
+                "-r",
+                "+time=2",
+                "+tries=1",
+                "+noall",
+                "+comments",
+                "+answer",
+                "-q",
+                &name,
+                "-t",
+                "A",
+            ]))
+            .map_err(|_| "resolver_unavailable")?;
+            (child, true)
+        }
+        Err(_) => return Err("getent_unavailable"),
+    };
     let mut pipe = child
         .stdout
         .take()
@@ -149,8 +206,9 @@ async fn resolve(host: &str) -> Result<Ipv4Addr> {
             return Err("dns_error");
         }
         match child.wait().await.map_err(|_| "dns_error")?.code() {
+            Some(0) if dig => dig_address(&output),
             Some(0) => select_address(&output),
-            Some(2) => Err("no_ipv4"),
+            Some(2) if !dig => Err("no_ipv4"),
             _ => Err("dns_error"),
         }
     })
@@ -291,11 +349,13 @@ pub(crate) struct Client {
 
 impl Client {
     pub fn system() -> Result<Self> {
-        let pem = std::fs::read("/etc/ssl/certs/ca-certificates.crt").map_err(|_| "no_roots")?;
+        let pem = std::fs::read("/etc/ssl/certs/ca-certificates.crt")
+            .or_else(|_| std::fs::read("/etc/ssl/cert.pem"))
+            .map_err(|_| "no_roots")?;
         let mut roots = RootCertStore::empty();
         roots.add_parsable_certificates(CertificateDer::pem_slice_iter(&pem).flatten());
         if roots.is_empty() {
-            return Err("no_roots");
+            return Err("invalid_roots");
         }
         Self::new(&roots)
     }

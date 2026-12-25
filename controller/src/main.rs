@@ -92,7 +92,22 @@ async fn serve() -> Result<(), StartupError> {
                     .map_err(|_| StartupError::Scenario)?,
             )?)
         }
-        Some("openwrt") => monitor(Collector::live(Mode::Openwrt).await?),
+        Some("openwrt") => {
+            let device = Collector::live(Mode::Openwrt).await?;
+            let sites = match env::var_os("BNC_SITES") {
+                None => Ok(None),
+                Some(path) => Internet::openwrt(path.into()).await.map(Some),
+            };
+            let feed = sites
+                .as_ref()
+                .map(|s| s.as_ref().map(Internet::subscribe))
+                .map_err(|e| *e);
+            let app = api::openwrt(device.subscribe(), feed);
+            match sites {
+                Ok(Some(sites)) => (app, Worker::Combined(Box::new(device), sites)),
+                _ => (app, Worker::Monitor(Box::new(device))),
+            }
+        }
         #[cfg(feature = "lab")]
         Some("lab") => monitor(Collector::live(Mode::Lab).await?),
         _ => return Err(StartupError::Mode),
@@ -107,6 +122,7 @@ async fn serve() -> Result<(), StartupError> {
 }
 
 enum Worker {
+    Combined(Box<Collector>, Internet),
     Monitor(Box<Collector>),
     Sites(Internet),
 }
@@ -126,6 +142,15 @@ async fn supervise(
     let (stop, shutdown) = oneshot::channel();
     let mut worker = tokio::spawn(async move {
         match collector {
+            Worker::Combined(monitor, sites) => {
+                let (cancel, stop_sites) = oneshot::channel();
+                let device = async move {
+                    let result = monitor.run(shutdown).await;
+                    let _ = cancel.send(());
+                    result
+                };
+                tokio::join!(device, sites.run(stop_sites)).0
+            }
             Worker::Monitor(monitor) => monitor.run(shutdown).await,
             Worker::Sites(sites) => {
                 sites.run(shutdown).await;

@@ -54,6 +54,12 @@ authenticated preview, manual switching, confirmation and independent timed reco
 of a local pointer. No engine runs. The next hardware check requires separate
 authorization for read-only observation. Process ownership, effective configuration,
 procd recovery across reboot, LAN client validation and supervised media trials remain open.
+
+**[M3D](M3D.md) implemented locally:** one read-only OpenWrt Dashboard for
+device and queue observations, ordered disk groups, optional OUTPUT page checks
+(`BNC_SITES`) and browser-only manual notes. `BNC_PROFILE` independently enables
+the file check. Hardware validation by the owner remains pending.
+
 The following goals and acceptance gate apply to full M3:
 
 - Import profiles with engine-version metadata and hashes.

@@ -1,5 +1,8 @@
 # Brume Network Controller (BNC)
 
+**[M3D · Обзор OpenWrt](docs/M3D.md)** — устройство, внешний nfqws2, очередь 200,
+опциональные проверки страниц с Brume и ручные отметки в браузере.
+
 **M3C · Локальный стенд · Brume не изменяется.** В WSL запустите `make manage`,
 откройте **http://127.0.0.1:8787/** → «Стратегии → Управление». Во втором терминале
 из корня проекта прочитайте `cat local/m3c/token` и введите токен на странице.
@@ -178,7 +181,7 @@ curl --noproxy '*' 'http://127.0.0.1:8787/api/v1/firewall?scenario=unsupported'
 
 - **Default mode: `mock` and loopback-only API (`127.0.0.1:8787`).**
 - `linux-lab` mode is reserved for explicitly isolated Linux test environments.
-- `openwrt` is opt-in and read-only. Network measurements require an explicit local `BNC_PROFILE`.
+- `openwrt` is opt-in and read-only. Network measurements require explicit `BNC_PROFILE` (file) or `BNC_SITES` (pages).
 - No SSH, SCP, remote network probes, firewall edits, daemon restarts, or package installation on the production Brume.
 - Hardware validation of the ARM64 build is pending owner action.
 

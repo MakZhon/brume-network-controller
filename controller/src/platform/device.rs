@@ -6,7 +6,10 @@ use crate::{
         InspectError::{self, *},
         Observation, Process, Reading, System,
     },
-    engines::EngineInspector,
+    engines::{
+        EngineInspector,
+        profiles::{Profiles, parse},
+    },
 };
 use serde::Serialize;
 use std::{
@@ -35,6 +38,7 @@ pub struct Device {
     pub listener: Observation<bool>,
     pub args: Observation<bool>,
     pub profiles: Observation<Vec<Vec<&'static str>>>,
+    disk: Observation<Profiles>,
 }
 
 fn error(e: io::Error) -> InspectError {
@@ -113,11 +117,11 @@ fn processes() -> Reading<(Vec<u32>, Reading<bool>)> {
     Ok((ps, reference))
 }
 
-fn profiles(s: &str) -> Reading<Vec<Vec<&'static str>>> {
-    let items: Vec<Vec<_>> = crate::engines::profiles::parse(s)?
+fn profiles(parsed: &Profiles) -> Reading<Vec<Vec<&'static str>>> {
+    let items: Vec<Vec<_>> = parsed
         .groups
-        .into_iter()
-        .map(|g| g.filters.into_iter().map(|f| f.protocol).collect())
+        .iter()
+        .map(|g| g.filters.iter().map(|f| f.protocol).collect())
         .collect();
     if items.iter().all(Vec::is_empty) {
         return Err(Unsupported);
@@ -267,7 +271,7 @@ pub async fn inspect(router: bool, previous: Option<String>) -> (Device, Option<
             (Err(Unsupported), Err(Unsupported))
         };
         let disk = if args == Ok(true) {
-            text(ARGS).and_then(|t| profiles(&t))
+            text(ARGS).and_then(|t| parse(&t))
         } else {
             Err(Unmeasured)
         };
@@ -330,7 +334,8 @@ pub async fn inspect(router: bool, previous: Option<String>) -> (Device, Option<
             firewall: inputs.firewall(),
             listener: listener.into(),
             args: args.into(),
-            profiles: disk.into(),
+            profiles: disk.as_ref().map_err(|e| *e).and_then(profiles).into(),
+            disk: disk.into(),
         };
         (device, inputs, openwrt)
     })
@@ -365,10 +370,16 @@ mod tests {
         assert_eq!(queue("200 123 0 2 65535 0 0 2 1\n"), Ok(true));
         assert_eq!(queue("2000 123 0 2 65535 0 0 2 1"), Ok(false));
         assert!(queue("200 1").is_err());
-        assert_eq!(
-            profiles("--filter-tcp=443 --secret=hidden # --new\n--new --filter-udp=443").unwrap(),
-            [vec!["TCP"], vec!["UDP"]]
-        );
+        let disk = parse(
+            "--filter-tcp=443 --secret=hidden --hostlist=hidden # --new\n--new --filter-udp=443",
+        )
+        .unwrap();
+        let json = serde_json::to_value(&disk).unwrap();
+        assert!(!json.to_string().contains("hidden"));
+        assert_eq!(json["partial"], true);
+        assert_eq!(json["groups"][0]["hostlist"], true);
+        assert_eq!(json["groups"][1]["filters"][0]["port"], 443);
+        assert_eq!(profiles(&disk).unwrap(), [vec!["TCP"], vec!["UDP"]]);
     }
 }
 
@@ -376,9 +387,9 @@ mod tests {
 fn m2d3_named_profile_boundaries_are_preserved() {
     let args =
         "--filter-tcp=443\n--new=googlevideo\n--filter-tcp=443\n--new=quic\n--filter-udp=443";
-    assert_eq!(profiles("--filter-tcp=443 --new="), Err(Malformed));
+    assert_eq!(parse("--filter-tcp=443 --new="), Err(Malformed));
     assert_eq!(
-        profiles(args).unwrap(),
+        profiles(&parse(args).unwrap()).unwrap(),
         [vec!["TCP"], vec!["TCP"], vec!["UDP"]]
     );
 }

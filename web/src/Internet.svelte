@@ -3,14 +3,16 @@
   import { onMount, tick, untrack } from 'svelte'
   import type { Journal, JournalEntry, PageAttempt, SiteFrame } from './monitoring/contract'
   import { siteHistory } from './api'
-  import { headers } from './internet'
+  import { headers, highlightStatus } from './internet'
   import { time } from './display'
+  import Notes from './Notes.svelte'
 
   let { frame, error, loading, refresh, active, manualRead }: {
-    frame: SiteFrame; error: string; loading: boolean; refresh: () => void
+    frame: SiteFrame | { source: 'openwrt'; data: SiteFrame['data'] }; error: string; loading: boolean; refresh: () => void
     active: boolean; manualRead: number
   } = $props()
   const data = $derived(frame.data)
+  const router = $derived(frame.source === 'openwrt')
   const polls = $derived(data.ui_polls_per_minute ?? 12)
   let selected = $state('')
   let journal = $state.raw<Journal>()
@@ -30,6 +32,7 @@
     if (cached) return
     const request = new AbortController()
     const current = untrack(() => frame)
+    if (current.source !== 'internet') return
     siteHistory(current, request.signal).then(result => {
       if (request.signal.aborted) return
       journal = result
@@ -64,7 +67,8 @@
   const versions = { h2: 'HTTP/2', h3: 'HTTP/3', 'http/1.1': 'HTTP/1.1', 'http/1.0': 'HTTP/1.0' }
   const dnsErrors = {
     dns_timeout: 'Таймаут DNS', dns_error: 'Ошибка DNS', no_ipv4: 'Нет ответа с IPv4',
-    non_public: 'Нет публичного IPv4', resolver_unavailable: 'Системный резолвер недоступен',
+    non_public: 'Нет публичного IPv4', resolver_unavailable: 'Нет getent, не удалось запустить /usr/bin/dig',
+    getent_unavailable: 'Не удалось запустить /usr/bin/getent',
   }
   const errors = {
     tcp_connect: 'Не удалось подключиться по TCP', tcp_timeout: 'Таймаут TCP',
@@ -84,6 +88,7 @@
   }
 </script>
 
+{#if !router}
 <div class="title-row">
   <h1>Интернет с этого компьютера</h1>
   <div class="timestamp"><Clock3 size={15}/>{data.running && polls ? 'Идёт проверка' : 'Замеры каждые ' + data.interval_s + ' с'}</div>
@@ -91,15 +96,20 @@
     <RefreshCw size={16} class={loading ? 'spin' : ''}/>Обновить
   </button>
 </div>
+{/if}
 {#if error}<p class="notice error" role="alert">{error} Показан последний снимок.</p>{/if}
 
 <section class="card">
   <div class="panel-top">
-    <h2><Globe/>HTTPS-страницы</h2>
-    <span class="timestamp">Linux / WSL · IPv4 · цикл №{data.cycle}</span>
+    <h2><Globe/>{router ? 'Сайты с Brume' : 'HTTPS-страницы'}</h2>
+    <span class="timestamp">{router ? 'OUTPUT' : 'Linux / WSL'} · IPv4 · цикл №{data.cycle}</span>
   </div>
+  {#if router}
+    <p>Замеры каждые {data.interval_s} с · {polls ? `опрос API ${polls} раз/мин` : 'обновление вручную'}.
+      Начало ответа страницы не подтверждает воспроизведение видео или работу клиента через FORWARD.</p>
+  {/if}
   <div class="table-wrap">
-    <table aria-label="Интернет с этого компьютера">
+    <table aria-label={router ? 'Сайты с Brume' : 'Интернет с этого компьютера'}>
       <thead>
         <tr><th>Сайт и время замера</th><th>DNS</th><th>Попытка</th><th>Версия ответа</th>
           <th>HTTP-статус</th><th>Результат GET</th><th>До заголовков</th><th>Время попытки</th></tr>
@@ -121,10 +131,10 @@
                     </small>
                     {#if stale || error}<span class="badge negative">Устарело</span>{/if}
                   {:else}<small>Ожидание замера</small>{/if}
-                  <button class="history" aria-expanded={site.id === selected}
+                  {#if !router}<button class="history" aria-expanded={site.id === selected}
                     aria-label={`История: ${site.label}`} onclick={() => toggle(site.id)}>
                     <History size={14}/>История
-                  </button>
+                  </button>{/if}
                 </th>
                 <td rowspan="2">
                   {#if m}
@@ -152,7 +162,7 @@
               </td>
               <td>{a?.version ? versions[a.version] : '—'}</td>
               <td>{#if a?.status}
-                <span class="badge" class:positive={a.status >= 200 && a.status < 300 && !stale && !error}>
+                <span class="badge" class:positive={highlightStatus(a, stale || !!error)}>
                   {status(a.status)}
                 </span>
               {:else}—{/if}</td>
@@ -163,6 +173,9 @@
               <td>{duration(a?.total_ms)}</td>
             </tr>
           {/each}
+          {#if router}
+            <tr><td colspan="8" class="notes"><Notes id={site.id} host={site.host}/></td></tr>
+          {/if}
         </tbody>
       {/each}
     </table>
@@ -215,13 +228,16 @@
     {#if a.error}<small class="failure">{errors[a.error]}</small>{/if}
   {:else}Пропущено{/if}
 {/snippet}
+{#if !router}
 <p>Проверяется только ответ страницы. Он не подтверждает воспроизведение видео YouTube или работу
   голосовых каналов Discord. Таймаут HTTP/3 сам по себе не объясняет причину задержки.</p>
 <footer><span>Только чтение · снимок №{data.snapshot_id}</span><span>{polls ? `Опрос API · ${polls} раз/мин` : 'Обновление вручную'}</span></footer>
+{/if}
 
 <style>
   table { font-size: 13px; font-variant-numeric: tabular-nums }
   td, th { padding: 14px 12px 14px 0 }
+  td.notes { white-space: normal; padding-top: 6px }
   th[scope], td[rowspan], td.failure { white-space: normal; min-width: 115px; overflow-wrap: anywhere }
   th[scope] { min-width: 156px }
   th[scope] strong { font-size: 15px }

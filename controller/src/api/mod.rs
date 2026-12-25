@@ -41,6 +41,17 @@ pub fn router() -> Router {
 }
 
 pub fn with_snapshots(snapshots: Snapshots) -> Router {
+    monitoring_router(snapshots, None)
+}
+
+type SiteFeed = Result<Option<Snapshots<Sites>>, &'static str>;
+
+pub fn openwrt(snapshots: Snapshots, sites: SiteFeed) -> Router {
+    monitoring_router(snapshots, Some(sites))
+}
+
+fn monitoring_router(snapshots: Snapshots, sites: Option<SiteFeed>) -> Router {
+    let run = run_id();
     let app = if snapshots.borrow().live.is_some() {
         Router::new()
             .route("/api/v1/status", get(live_status))
@@ -54,7 +65,7 @@ pub fn with_snapshots(snapshots: Snapshots) -> Router {
             .route("/api/v1/firewall", get(firewall))
             .route("/api/v1/system", get(system))
     };
-    let app = app
+    let mut app = app
         .route("/api/v1/health", get(monitoring::health))
         .route("/api/v1/checks", get(monitoring::checks))
         .route("/api/v1/incidents", get(monitoring::incidents))
@@ -62,9 +73,45 @@ pub fn with_snapshots(snapshots: Snapshots) -> Router {
         .with_state(AppState {
             history: Arc::new(History::default()),
             snapshots: snapshots.clone(),
-            run_id: run_id(),
+            run_id: run.clone(),
         });
+    if let Some(feed) = sites {
+        app = app.merge(
+            Router::new()
+                .route("/api/v1/sites", get(router_sites))
+                .with_state((feed, run)),
+        );
+    }
     common(app, Feed::Monitor(snapshots))
+}
+
+async fn router_sites(
+    State((feed, run)): State<(SiteFeed, Arc<str>)>,
+    uri: axum::http::Uri,
+) -> Result<Response, ApiError> {
+    if uri.query().is_some() {
+        return Err(ApiError::Query(0, "openwrt"));
+    }
+    let (state, data, error) = match feed {
+        Ok(None) => ("disabled", None, None),
+        Err(reason) => ("error", None, Some(reason)),
+        Ok(Some(rx)) => {
+            let view = Arc::clone(&rx.borrow());
+            (
+                if view.waiting() { "waiting" } else { "data" },
+                Some(view),
+                None,
+            )
+        }
+    };
+    Ok((
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(serde_json::json!({
+            "api_version":"v1", "source":"openwrt", "run_id":run, "state":state,
+            "data":data, "error":error
+        })),
+    )
+        .into_response())
 }
 
 fn run_id() -> Arc<str> {
