@@ -1,6 +1,8 @@
 //! Read once at internet startup. Only this allowlisted projection survives.
 pub mod management;
+pub mod policy;
 pub(crate) mod trials;
+mod wire;
 
 use crate::engines::profiles::{self, Group};
 use aws_lc_rs::digest::{SHA256, digest};

@@ -5,7 +5,7 @@ use serde::Serialize;
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct Filter {
     pub protocol: &'static str,
-    port: Option<u16>,
+    pub(crate) port: Option<u16>,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]

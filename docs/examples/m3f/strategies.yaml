@@ -1,0 +1,10 @@
+strategies:
+  - id: strategy-001
+    copy_id: demo-v2
+    group: 1
+  - id: strategy-002
+    copy_id: demo-v2
+    group: 2
+  - id: strategy-003
+    copy_id: demo-v2
+    group: 3

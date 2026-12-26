@@ -1,0 +1,13 @@
+services:
+  - id: youtube
+    name: YouTube
+    components:
+      - id: web
+        domains: [youtube.com, youtu.be]
+      - id: video
+        domains: [googlevideo.com]
+  - id: discord
+    name: Discord
+    components:
+      - id: web
+        domains: [discord.com]

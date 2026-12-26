@@ -1,0 +1,29 @@
+bindings:
+  - id: binding-001
+    service_id: youtube
+    component_id: web
+    strategy_id: strategy-001
+    filter: {transport: tcp, port: 443}
+    priority: 100
+    enabled: true
+  - id: binding-002
+    service_id: youtube
+    component_id: video
+    strategy_id: strategy-002
+    filter: {transport: tcp, port: 443}
+    priority: 110
+    enabled: true
+  - id: binding-003
+    service_id: youtube
+    component_id: video
+    strategy_id: strategy-003
+    filter: {transport: udp, port: 443}
+    priority: 120
+    enabled: true
+  - id: binding-004
+    service_id: discord
+    component_id: web
+    strategy_id: strategy-001
+    filter: {transport: tcp, port: 443}
+    priority: 130
+    enabled: true

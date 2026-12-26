@@ -8,3 +8,4 @@ pub mod platform;
 mod store;
 mod strategies;
 pub use strategies::management;
+pub use strategies::policy;

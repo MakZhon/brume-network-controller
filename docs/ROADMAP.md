@@ -65,6 +65,20 @@ single resolved IPv4. The owner controls the experimental rule window separately
 Hardware validation is pending. The controller never manages FORWARD or the
 external engine. Counter changes do not select a strategy or enter trial scores.
 
+**[M3F.1](M3F.md) implemented locally:** offline catalog validation and preview.
+Later steps remain proposals.
+Keep the M3E cleanup check separate from offline work.
+
+| Step | Deliverable | Acceptance |
+|---|---|---|
+| M3F.1 | Composite service/component keys, filters, bindings and M3A groups by copy ID and group number | Four example rows, no ambiguity between two web components, invalid references reject the whole preview. |
+| M3F.2 | Domain suffixes at label boundaries, exclusions, optional IP/CIDR and application protocol, conflict diagnostics | Unknown host stays unchanged for domain rules, equal-priority overlaps fail, shadowed rules reported. |
+| M3F.3 | One validated plan for the simulator and adapter preview | Explain each match, detect unsupported features and show a diff without invoking an engine. |
+| M3F.4 | Svelte services view and draft editor | Validate, inspect changes and discard drafts without altering the active system. |
+| M3F.5 | Repeatable isolation tests on fixtures and loopback | Editing one binding leaves unrelated components, protocols and control destinations unchanged. |
+| M3G | Supervised engine control and independent recovery in isolation | Verify revision, rollback on timeout, process loss and reboot before hardware use. |
+| M3H | Persistent installation and opt-in migration | Validate startup, LAN canary, removal and recovery. Keep external rules under owner control. |
+
 The following goals and acceptance gate apply to full M3:
 
 - Import profiles with engine-version metadata and hashes.
