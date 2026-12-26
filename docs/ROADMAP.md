@@ -60,6 +60,11 @@ device and queue observations, ordered disk groups, optional OUTPUT page checks
 (`BNC_SITES`) and browser-only manual notes. `BNC_PROFILE` independently enables
 the file check. Hardware validation by the owner remains pending.
 
+**[M3E](M3E.md) local candidate.** Optional paired OUTPUT observations on a
+single resolved IPv4. The owner controls the experimental rule window separately.
+Hardware validation is pending. The controller never manages FORWARD or the
+external engine. Counter changes do not select a strategy or enter trial scores.
+
 The following goals and acceptance gate apply to full M3:
 
 - Import profiles with engine-version metadata and hashes.

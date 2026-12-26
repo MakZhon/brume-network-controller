@@ -1,6 +1,7 @@
 //! Page observations are independent of file checks, fallback votes and incidents.
 use super::{
     driver,
+    paired::{self, PathKind},
     probe::{self, Problem},
     profile, quic, tls,
 };
@@ -21,7 +22,7 @@ use std::{
 };
 use tokio::{
     io::AsyncReadExt,
-    net::TcpStream,
+    net::TcpSocket,
     process::Command,
     time::{Instant, timeout},
 };
@@ -227,6 +228,23 @@ pub(crate) struct Report {
     address: Option<Ipv4Addr>,
     tcp: Option<Attempt>,
     h3: Option<Attempt>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    engine: Option<EngineReport>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+enum EngineReport {
+    Skipped { reason: &'static str },
+    Measured(Box<EnginePair>),
+}
+
+#[derive(Clone, Debug, Serialize)]
+struct EnginePair {
+    tcp: Attempt,
+    h3: Attempt,
+    tcp_evidence: &'static str,
+    h3_evidence: &'static str,
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -279,6 +297,7 @@ impl Report {
     #[cfg(test)]
     pub(crate) fn fixture(dns_failure: bool) -> Self {
         Self {
+            engine: None,
             dns_ms: 3,
             dns_error: dns_failure.then_some("dns_timeout"),
             address: (!dns_failure).then_some(Ipv4Addr::LOCALHOST),
@@ -343,6 +362,7 @@ impl Attempt {
 }
 
 pub(crate) struct Client {
+    pub(crate) compare: bool,
     tcp: TlsConnector,
     h3: quinn::ClientConfig,
 }
@@ -363,6 +383,7 @@ impl Client {
     pub(crate) fn new(roots: &RootCertStore) -> Result<Self> {
         let cfg = profile::client(roots, &[tls::H2, tls::HTTP11], rustls::DEFAULT_VERSIONS)?;
         Ok(Self {
+            compare: false,
             tcp: TlsConnector::from(Arc::new(cfg)),
             h3: profile::h3_client(roots)?,
         })
@@ -377,32 +398,67 @@ impl Client {
     }
 
     async fn after_dns(&self, page: &Page, dns_ms: u64, resolved: Result<SocketAddrV4>) -> Report {
-        match resolved {
-            Err(error) => Report {
-                dns_ms,
-                dns_error: Some(error),
-                address: None,
-                tcp: None,
-                h3: None,
-            },
-            Ok(addr) => {
-                // Both transports receive exactly the same checked socket address.
-                let (tcp, h3) = tokio::join!(
-                    Box::pin(self.attempt(page, addr, false)),
-                    Box::pin(self.attempt(page, addr, true))
-                );
-                Report {
+        let addr = match resolved {
+            Ok(addr) => addr,
+            Err(error) => {
+                return Report {
                     dns_ms,
-                    dns_error: None,
-                    address: Some(*addr.ip()),
-                    tcp: Some(tcp),
-                    h3: Some(h3),
-                }
+                    dns_error: Some(error),
+                    address: None,
+                    tcp: None,
+                    h3: None,
+                    engine: self
+                        .compare
+                        .then_some(EngineReport::Skipped { reason: "dns" }),
+                };
             }
+        };
+        let before = if self.compare {
+            Some(paired::inspect().await)
+        } else {
+            None
+        };
+        // The same immutable Page and pinned address feed fresh, independent sockets.
+        // No retry of an engine attempt over the unmarked path.
+        let direct = self.pair(page, addr, PathKind::Default);
+        let ((tcp, h3), engine) = match before {
+            Some(Ok(window)) => {
+                let (direct, (tcp, h3)) = tokio::join!(
+                    Box::pin(direct),
+                    Box::pin(self.pair(page, addr, PathKind::Engine))
+                );
+                let after = paired::inspect().await;
+                (
+                    direct,
+                    Some(EngineReport::Measured(Box::new(EnginePair {
+                        tcp,
+                        h3,
+                        tcp_evidence: window.evidence(&after, false),
+                        h3_evidence: window.evidence(&after, true),
+                    }))),
+                )
+            }
+            Some(Err(reason)) => (direct.await, Some(EngineReport::Skipped { reason })),
+            None => (direct.await, None),
+        };
+        Report {
+            dns_ms,
+            dns_error: None,
+            address: Some(*addr.ip()),
+            tcp: Some(tcp),
+            h3: Some(h3),
+            engine,
         }
     }
 
-    async fn attempt(&self, page: &Page, addr: SocketAddrV4, h3: bool) -> Attempt {
+    async fn pair(&self, page: &Page, addr: SocketAddrV4, path: PathKind) -> (Attempt, Attempt) {
+        tokio::join!(
+            Box::pin(self.attempt(page, addr, false, path)),
+            Box::pin(self.attempt(page, addr, true, path))
+        )
+    }
+
+    async fn attempt(&self, page: &Page, addr: SocketAddrV4, h3: bool, path: PathKind) -> Attempt {
         let start = Instant::now();
         let mut result = Attempt {
             requested: if h3 { "h3" } else { "h2,http/1.1" },
@@ -411,9 +467,9 @@ impl Client {
         driver::run(async |scope| {
             let exchange = async {
                 if h3 {
-                    self.quic(page, addr, scope, start, &mut result).await
+                    self.quic(page, addr, scope, start, &mut result, path).await
                 } else {
-                    self.tcp(page, addr, scope, start, &mut result).await
+                    self.tcp(page, addr, scope, start, &mut result, path).await
                 }
             };
             result.error = match timeout(ATTEMPT, Box::pin(exchange)).await {
@@ -433,9 +489,15 @@ impl Client {
         scope: driver::Scoped,
         start: Instant,
         result: &mut Attempt,
+        path: PathKind,
     ) -> Result<()> {
         let name = ServerName::try_from(page.host.clone()).map_err(|_| "wrong_name")?;
-        let socket = TcpStream::connect(addr).await.map_err(|_| "tcp_connect")?;
+        let socket = TcpSocket::new_v4().map_err(|_| "tcp_connect")?;
+        path.prepare(&socket).map_err(|_| "socket_mark")?;
+        let socket = socket
+            .connect(addr.into())
+            .await
+            .map_err(|_| "tcp_connect")?;
         result.tcp_ms = Some(ms(start));
         let tls_start = Instant::now();
         let stream =
@@ -493,8 +555,18 @@ impl Client {
         scope: driver::Scoped,
         start: Instant,
         result: &mut Attempt,
+        path: PathKind,
     ) -> Result<()> {
-        let endpoint = profile::endpoint(*addr.ip(), &self.h3, scope).map_err(|_| "udp")?;
+        let endpoint = profile::endpoint(*addr.ip(), &self.h3, scope, path).map_err(|e| {
+            if e.kind() == std::io::ErrorKind::Other
+                && e.get_ref()
+                    .is_some_and(|inner| inner.is::<super::paired::MarkFailed>())
+            {
+                "socket_mark"
+            } else {
+                "udp"
+            }
+        })?;
         let conn = endpoint
             .connect(addr.into(), &page.host)
             .map_err(|_| "quic_handshake")?
@@ -555,6 +627,45 @@ mod tests {
     use hyper_util::rt::{TokioExecutor, TokioIo};
     use quinn::{Endpoint, crypto::rustls::QuicServerConfig};
     use tokio_rustls::TlsAcceptor;
+
+    #[tokio::test]
+    async fn paired_dns_failure_never_sends_or_fakes_an_attempt() {
+        let mut c = Client::new(&RootCertStore::empty()).unwrap();
+        let page = Page::parse("https://example.org/").unwrap();
+        let result = c.after_dns(&page, 1, Err("dns_timeout")).await;
+        assert!(
+            serde_json::to_value(result)
+                .unwrap()
+                .get("engine")
+                .is_none()
+        );
+        c.compare = true;
+        let result = c.after_dns(&page, 1, Err("dns_timeout")).await;
+        assert!(result.tcp.is_none() && result.h3.is_none());
+        assert!(matches!(
+            result.engine.as_ref(),
+            Some(EngineReport::Skipped { reason: "dns" })
+        ));
+    }
+
+    #[test]
+    fn paired_wire_format_keeps_direct_results_separate() {
+        let mut report = Report::fixture(false);
+        let mut tcp = report.tcp.clone().unwrap();
+        tcp.error = Some("body_timeout");
+        tcp.prefix_bytes = None;
+        report.engine = Some(EngineReport::Measured(Box::new(EnginePair {
+            tcp,
+            h3: report.h3.clone().unwrap(),
+            tcp_evidence: "counter_grew",
+            h3_evidence: "window_lost",
+        })));
+        let frame = serde_json::to_value(report).unwrap();
+        assert_eq!(frame["engine"]["state"], "measured");
+        assert_eq!(frame["engine"]["tcp"]["error"], "body_timeout");
+        assert!(frame["tcp"]["error"].is_null());
+        assert_eq!(frame["engine"]["h3_evidence"], "window_lost");
+    }
 
     #[test]
     fn only_plain_https_names_and_public_destinations() {

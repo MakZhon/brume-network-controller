@@ -160,3 +160,32 @@ test('headers alone stay visible but do not highlight a failed GET', () => {
   }
   assert.equal(highlightStatus({ ...tcp, status: 403 }, false), false)
 })
+
+test('paired OUTPUT is opt-in and never swaps transport, DNS skip or unknown evidence', () => {
+  const frame = { ...sites(), source: 'openwrt', state: 'data', error: null }
+  const [row, dns] = frame.data.sites.map(s => s.measurement)
+  frame.data.compare_output = true
+  row.cycle = dns.cycle = 1
+  row.engine = { state: 'measured', tcp: { ...row.tcp, error: 'body_timeout', prefix_bytes: null },
+    h3: { ...row.h3 }, tcp_evidence: 'counter_grew', h3_evidence: 'window_lost' }
+  dns.engine = { state: 'skipped', reason: 'dns' }
+  assert.equal(parseRouterSites(frame, 'local'), frame)
+  assert.equal(highlightStatus(row.engine.tcp, false), false)
+  for (const edit of [
+    (r, d) => { d.engine = r.engine },
+    r => { r.engine.tcp_evidence = 'verified' },
+    r => { r.engine.tcp = r.h3 },
+    r => { delete r.engine },
+    r => { delete r.cycle },
+    r => { r.engine = { state: 'skipped', reason: 'dns' } },
+    r => { r.engine.tcp.error = 'socket_mark' },
+  ]) {
+    const copy = structuredClone(frame)
+    edit(...copy.data.sites.map(s => s.measurement))
+    assert.throws(() => parseRouterSites(copy, 'local'), InvalidFrame)
+  }
+  row.engine = { state: 'skipped', reason: 'policy_missing' }
+  assert.equal(parseRouterSites(frame, 'local'), frame)
+  delete frame.data.compare_output
+  assert.throws(() => parseRouterSites(frame, 'local'), InvalidFrame)
+})

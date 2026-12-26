@@ -71,6 +71,7 @@
     getent_unavailable: 'Не удалось запустить /usr/bin/getent',
   }
   const errors = {
+    socket_mark: 'Не удалось установить метку сокета',
     tcp_connect: 'Не удалось подключиться по TCP', tcp_timeout: 'Таймаут TCP',
     tls_timeout: 'Таймаут TLS', quic_timeout: 'Таймаут QUIC', headers_timeout: 'Таймаут заголовков',
     body_timeout: 'Таймаут чтения тела', wrong_name: 'Имя сертификата не совпадает',
@@ -80,6 +81,17 @@
     http: 'Ошибка протокола HTTP', headers: 'Не получены заголовки',
     version: 'Неожиданная версия HTTP', body: 'Ошибка чтения тела',
   } satisfies Record<NonNullable<PageAttempt['error']>, string>
+  const reasons = {
+    dns: 'Ошибка DNS, обе проверки пропущены', not_openwrt: 'Требуется OpenWrt',
+    policy_missing: 'Нет отдельных правил OUTPUT для проб',
+    policy_conflict: 'Правила OUTPUT неполны или изменены',
+    policy_unreadable: 'Не удалось проверить iptables-legacy',
+    no_listener: 'Слушатель очереди 200 не подтверждён',
+  }
+  const evidence = {
+    counter_grew: 'Счётчик правила вырос', no_delta: 'Нет прироста счётчика, путь не подтверждён',
+    window_lost: 'Условия изменились, путь не подтверждён',
+  }
   function status(code: number) {
     if (code >= 300 && code < 400) return `${code} · Перенаправление`
     if (code === 403) return '403 · Доступ запрещён'
@@ -108,6 +120,42 @@
     <p>Замеры каждые {data.interval_s} с · {polls ? `опрос API ${polls} раз/мин` : 'обновление вручную'}.
       Начало ответа страницы не подтверждает воспроизведение видео или работу клиента через FORWARD.</p>
   {/if}
+  {#if router && data.compare_output}
+    <p class="hint">Обычная проба и проба с меткой используют один IPv4. Счётчик относится к правилу OUTPUT.
+      Применение конкретной стратегии не подтверждено.</p>
+    {#each data.sites as site (site.id)}
+      {@const m = site.measurement}
+      {@const stale = !!error || (!!m && age(m.finished_at_s) >= 2 * data.interval_s)}
+      <section class="paired">
+        <div class="pairtitle"><strong>{site.label}</strong> {site.host}
+          {#if stale}<span class="badge negative">Устарело</span>{/if}
+        </div>
+        {#if m}
+          <small>Цикл №{m.cycle} · {time(m.measured_at_ms)} · {age(m.finished_at_s)} с назад · DNS
+            {m.dns_error ? dnsErrors[m.dns_error] : m.address} · {duration(m.dns_ms)}</small>
+          {#if m.engine?.state === 'skipped'}<p>Проба с меткой пропущена. {reasons[m.engine.reason]}.</p>{/if}
+          {#each ['tcp', 'h3'] as protocol}
+            {@const tcp = protocol === 'tcp'}
+            {@const engine = m.engine?.state === 'measured' ? m.engine : null}
+            {@const proof = engine && (tcp ? engine.tcp_evidence : engine.h3_evidence)}
+            <div class="paths">
+              <strong>{tcp ? 'HTTPS · TCP' : 'HTTP/3 · UDP'}</strong>
+              <div><small>Direct · обычный OUTPUT</small>
+                {@render reading(tcp ? m.tcp : m.h3, stale)}
+              </div>
+              <div><small>С меткой · цель NFQUEUE 200</small>
+                {#if engine && proof}
+                  {@render reading(tcp ? engine.tcp : engine.h3, stale || proof !== 'counter_grew')}
+                  <small>{(tcp ? engine.tcp : engine.h3).error === 'socket_mark' ? 'Запрос не отправлен' : evidence[proof]}</small>
+                {:else}—{/if}
+              </div>
+            </div>
+          {/each}
+        {:else}<p>Ожидание замера…</p>{/if}
+        <Notes id={site.id} host={site.host}/>
+      </section>
+    {/each}
+  {:else}
   <div class="table-wrap">
     <table aria-label={router ? 'Сайты с Brume' : 'Интернет с этого компьютера'}>
       <thead>
@@ -180,7 +228,8 @@
       {/each}
     </table>
   </div>
-  <p class="hint">Обе попытки используют один IPv4. Нажмите на транспорт, чтобы увидеть этапы соединения.
+  {/if}
+  <p class="hint">Все попытки одного замера используют один IPv4. Нажмите на результат или транспорт, чтобы увидеть этапы соединения.
     Время попытки указано без DNS. Чтение завершается на первом блоке тела, в префиксе учитывается
     до 4096 Б. Размеры блоков могут различаться. Для сравнения задержек смотрите «До заголовков».
     Прочерк означает отсутствие данных.</p>
@@ -220,6 +269,21 @@
   </section>
 {/if}
 
+{#snippet reading(a: PageAttempt | null, muted: boolean)}
+  {#if a}
+    <details>
+      <summary>
+        {#if a.status}<span class="badge" class:positive={highlightStatus(a, muted)}>{status(a.status)}</span>{/if}
+        {#if a.error}<span class="failure">{errors[a.error]}</span>{/if}
+        {a.version ? versions[a.version] : ''} · {duration(a.total_ms)}
+      </summary>
+      <small>ALPN {a.alpn ?? '—'} · До заголовков {duration(a.headers_ms)}</small>
+      <small>{a.requested === 'h3' ? 'QUIC ' + duration(a.quic_ms) : 'TCP ' + duration(a.tcp_ms) + ' · TLS ' + duration(a.tls_ms)}
+        · Префикс {a.prefix_bytes == null ? '—' : a.prefix_bytes + ' Б'}</small>
+    </details>
+  {:else}—{/if}
+{/snippet}
+
 {#snippet brief(a: JournalEntry['tcp'])}
   {#if a}
     {#if a.status}
@@ -235,6 +299,14 @@
 {/if}
 
 <style>
+  .paired { padding: 18px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere }
+  .pairtitle { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; color: var(--muted) }
+  .paired strong { color: #202d46 }
+  .paths { display: grid; grid-template-columns: 19% 1fr 1fr; gap: 12px; margin: 16px 0; font-size: 14px }
+  .paths small { margin: 0 0 5px }
+  .paths .badge { display: inline-flex; margin-right: 4px }
+  .paths summary { line-height: 1.8 }
+  @media (max-width: 650px) { .paths { grid-template-columns: 1fr } }
   table { font-size: 13px; font-variant-numeric: tabular-nums }
   td, th { padding: 14px 12px 14px 0 }
   td.notes { white-space: normal; padding-top: 6px }

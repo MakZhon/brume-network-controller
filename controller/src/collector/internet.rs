@@ -24,6 +24,8 @@ struct Config {
     #[serde(default = "default_ui_polls")]
     ui_polls_per_minute: u64,
     sites: Vec<Site>,
+    #[serde(default)]
+    compare_output: bool,
 }
 
 fn default_ui_polls() -> u64 {
@@ -74,6 +76,8 @@ pub struct Sites {
     cycle: u64,
     running: bool,
     sites: Vec<Row>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    compare_output: Option<bool>,
     #[serde(skip)]
     pub(crate) strategies: Arc<Registry>,
 }
@@ -144,17 +148,21 @@ pub struct Internet {
 
 impl Internet {
     pub async fn load() -> Result<Self, &'static str> {
-        Self::from_file("examples/internet.json".into(), Registry::load).await
+        Self::from_file("examples/internet.json".into(), Registry::load, false).await
     }
 
     pub async fn openwrt(path: PathBuf) -> Result<Self, &'static str> {
         if !path.is_absolute() {
             return Err("BNC_SITES: нужен абсолютный путь");
         }
-        Self::from_file(path, Registry::default).await
+        Self::from_file(path, Registry::default, true).await
     }
 
-    async fn from_file(path: PathBuf, registry: fn() -> Registry) -> Result<Self, &'static str> {
+    async fn from_file(
+        path: PathBuf,
+        registry: fn() -> Registry,
+        openwrt: bool,
+    ) -> Result<Self, &'static str> {
         tokio::task::spawn_blocking(move || {
             use std::os::unix::fs::OpenOptionsExt;
             let file = std::fs::File::options()
@@ -168,15 +176,22 @@ impl Internet {
             {
                 return Err("expected a regular file up to 64 KiB");
             }
-            let config =
+            let config: Config =
                 serde_json::from_reader(file.take(65537)).map_err(|_| "invalid JSON or fields")?;
+            if config.compare_output && !openwrt {
+                return Err("compare_output requires openwrt");
+            }
             Self::new(config, Client::system()?, registry())
         })
         .await
         .map_err(|_| "cannot load settings")?
     }
 
-    fn new(config: Config, client: Client, strategies: Registry) -> Result<Self, &'static str> {
+    fn new(config: Config, mut client: Client, strategies: Registry) -> Result<Self, &'static str> {
+        if config.compare_output && config.sites.len() > 3 {
+            return Err("compare_output supports up to 3 sites");
+        }
+        client.compare = config.compare_output;
         if !(60..=3600).contains(&config.interval_s) || !(1..=12).contains(&config.sites.len()) {
             return Err("expected interval_s 60..3600 and 1..12 sites");
         }
@@ -217,6 +232,7 @@ impl Internet {
             cycle: 0,
             running: false,
             sites,
+            compare_output: config.compare_output.then_some(true),
             strategies: Arc::new(strategies),
         };
         Ok(Self {
@@ -253,7 +269,8 @@ impl Internet {
                             let client = &self.client;
                             let jobs = stream::iter(self.pages.iter().enumerate())
                                 .map(move |(index, page)| async move { (index, client.check(page).await) })
-                                .buffer_unordered(3).boxed();
+                                // Keep the two dedicated rule deltas scoped to one site at a time.
+                                .buffer_unordered(if client.compare {1} else {3}).boxed();
                             pending = Some(jobs);
                         }
                     }

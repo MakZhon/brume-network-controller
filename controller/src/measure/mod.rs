@@ -4,6 +4,7 @@ mod driver;
 mod fallback;
 #[cfg(any(test, feature = "lab"))]
 mod h3_peer;
+mod paired;
 mod probe;
 mod profile;
 mod quic;

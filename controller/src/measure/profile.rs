@@ -16,7 +16,7 @@ use rustls::{
 };
 use serde::Deserialize;
 use std::{
-    io::Read,
+    io::{self, Read},
     net::{Ipv4Addr, SocketAddrV4, UdpSocket},
     sync::Arc,
 };
@@ -75,6 +75,7 @@ pub(super) fn endpoint(
     ip: Ipv4Addr,
     config: &quinn::ClientConfig,
     scope: driver::Scoped,
+    path: super::paired::PathKind,
 ) -> std::io::Result<Endpoint> {
     let bind_ip = if ip.is_loopback() {
         Ipv4Addr::LOCALHOST
@@ -82,6 +83,8 @@ pub(super) fn endpoint(
         Ipv4Addr::UNSPECIFIED
     };
     let socket = UdpSocket::bind((bind_ip, 0))?;
+    path.prepare(&socket)
+        .map_err(|_| io::Error::other(super::paired::MarkFailed))?;
     socket.set_nonblocking(true)?;
     let mut client = Endpoint::new(Default::default(), None, socket, Arc::new(scope))?;
     client.set_default_client_config(config.clone());
@@ -179,7 +182,12 @@ impl Profile {
         let by = Some(start + fallback::TOTAL);
         let dest = &self.settings.file;
         let h3 = driver::run(async |scope| {
-            let client = endpoint(*dest.address.ip(), &self.h3, scope)?;
+            let client = endpoint(
+                *dest.address.ip(),
+                &self.h3,
+                scope,
+                super::paired::PathKind::Default,
+            )?;
             let r = quic::request(
                 &client,
                 dest.address.into(),

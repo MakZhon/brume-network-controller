@@ -129,8 +129,16 @@ fn profiles(parsed: &Profiles) -> Reading<Vec<Vec<&'static str>>> {
     Ok(items)
 }
 
+pub(crate) fn listener_200() -> Option<u64> {
+    queue_port(&text("/proc/net/netfilter/nfnetlink_queue").ok()?)
+        .ok()
+        .flatten()
+}
 fn queue(s: &str) -> Reading<bool> {
-    let mut found = false;
+    queue_port(s).map(|id| id.is_some())
+}
+fn queue_port(s: &str) -> Reading<Option<u64>> {
+    let mut found = None;
     for line in s.lines() {
         let fields = line
             .split_whitespace()
@@ -141,10 +149,10 @@ fn queue(s: &str) -> Reading<bool> {
             return Err(Unsupported);
         }
         if fields[0] == 200 {
-            if fields[1] == 0 {
+            if fields[1] == 0 || found.is_some() {
                 return Err(Malformed);
             }
-            found = true;
+            found = Some(fields[1]);
         }
     }
     Ok(found)
@@ -221,7 +229,7 @@ impl CommandRunner for Inputs {
     }
 }
 
-async fn utility(version: bool) -> Text {
+pub(crate) async fn utility(version: bool) -> Text {
     let mut cmd = if version {
         let mut c = Command::new("/usr/sbin/iptables");
         c.arg("--version");

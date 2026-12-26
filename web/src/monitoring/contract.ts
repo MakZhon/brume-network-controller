@@ -170,7 +170,7 @@ const summaryFields = {
   status: nullable((v): v is number => uint(v) && v >= 100 && v <= 999),
   error: nullable(oneOf('tcp_connect', 'tcp_timeout', 'tls_timeout', 'quic_timeout', 'headers_timeout',
     'body_timeout', 'wrong_name', 'untrusted', 'expired', 'alpn', 'tls_handshake', 'quic_handshake',
-    'udp', 'http', 'headers', 'version', 'body')),
+    'udp', 'http', 'headers', 'version', 'body', 'socket_mark')),
   headers_ms: nullable(uint),
 }
 const attempt = shape({
@@ -183,7 +183,17 @@ const observationFields = {
   measured_at_ms: positive, dns_ms: uint,
   dns_error: nullable(oneOf('dns_timeout', 'dns_error', 'resolver_unavailable', 'getent_unavailable', 'no_ipv4', 'non_public')),
 }
+const evidence = oneOf('counter_grew', 'no_delta', 'window_lost')
+const skipped = shape({
+  state: oneOf('skipped'), reason: oneOf('dns', 'policy_unreadable', 'policy_conflict', 'policy_missing', 'no_listener', 'not_openwrt'),
+})
+const measured = shape({
+  state: oneOf('measured'), tcp: attempt, h3: attempt, tcp_evidence: evidence, h3_evidence: evidence,
+})
+const engine = (v: unknown): v is undefined | Value<typeof skipped> | Value<typeof measured> =>
+  v === undefined || measured(v) || (skipped(v) && !('tcp' in v) && !('h3' in v))
 const pageResult = shape({
+  engine,
   ...observationFields, finished_at_s: uint,
   cycle: (v): v is number | undefined => v === undefined || positive(v),
   address: nullable((v): v is string => text(v) && /^\d{1,3}(\.\d{1,3}){3}$/.test(v)
@@ -195,6 +205,7 @@ const internetHeader = {
 }
 export { type Guard, type Value, shape, uint, nullable, list, oneOf, internetHeader, requireValid }
 const siteData = shape({
+    compare_output: (v): v is true | undefined => v === true || v === undefined,
     snapshot_id: positive, at_s: uint, interval_s: positive, cycle: uint, running: bool,
     ui_polls_per_minute: (v): v is number | undefined => v === undefined || (uint(v) && v <= 60),
     sites: list(shape({ id: text, label: text, host: text, measurement: nullable(pageResult) })),
@@ -223,36 +234,44 @@ export function sitePollMs(data: SiteFrame['data']): number {
 }
 
 export function parseSites(input: unknown): SiteFrame {
-  requireValid(siteFrame(input))
+  requireValid(siteFrame(input) && !input.data.compare_output)
   validatePages(input.data)
   return input
 }
 function validatePages(data: SiteFrame['data']) {
   const { sites, interval_s, at_s } = data
-  requireValid(sites.length > 0 && sites.length <= 12 && interval_s >= 60 && interval_s <= 3600
+  requireValid(sites.length > 0 && sites.length <= (data.compare_output ? 3 : 12) && interval_s >= 60 && interval_s <= 3600
     && new Set(sites.map(s => s.id)).size === sites.length)
   for (const { measurement: m } of sites) {
     if (!m) continue
     requireValid(m.cycle === undefined || m.cycle <= data.cycle)
     requireValid(m.finished_at_s <= at_s && m.measured_at_ms <= 8640000000000000)
+    requireValid(!!data.compare_output === !!m.engine)
+    if (m.engine) requireValid(m.cycle !== undefined && !!m.dns_error === (m.engine.state === 'skipped' && m.engine.reason === 'dns'))
     if (m.dns_error) {
       requireValid(!m.address && !m.tcp && !m.h3)
       continue
     }
-    requireValid(m.address && m.tcp && m.h3 && m.tcp.requested === 'h2,http/1.1' && m.h3.requested === 'h3'
-      && m.h3.tcp_ms === null && m.h3.tls_ms === null && m.tcp.quic_ms === null
-      && m.tcp.alpn !== 'h3' && (!m.h3.alpn || m.h3.alpn === 'h3'))
-    for (const a of [m.tcp, m.h3]) {
-      requireValid((a.status === null) === (a.headers_ms === null)
-        && (a.headers_ms === null || a.headers_ms <= a.total_ms)
-        && (a.error === null) === (a.prefix_bytes !== null))
-      if (a.error === 'version') continue
-      requireValid((a.status === null) === (a.version === null) && (a.error || a.status))
-      if (a.version) requireValid(a.requested === 'h3'
-        ? a.version === 'h3' && a.alpn === 'h3' && a.quic_ms !== null
-        : a.version !== 'h3' && (a.version === 'h2') === (a.alpn === 'h2')
-          && a.tcp_ms !== null && a.tls_ms !== null)
-    }
+    requireValid(m.address && m.tcp && m.h3 && m.tcp.error !== 'socket_mark' && m.h3.error !== 'socket_mark')
+    validatePair(m.tcp, m.h3)
+    if (m.engine?.state === 'measured') validatePair(m.engine.tcp, m.engine.h3)
+  }
+}
+function validatePair(tcp: PageAttempt, h3: PageAttempt) {
+  requireValid(tcp.requested === 'h2,http/1.1' && h3.requested === 'h3'
+    && h3.tcp_ms === null && h3.tls_ms === null && tcp.quic_ms === null
+    && tcp.alpn !== 'h3' && (!h3.alpn || h3.alpn === 'h3'))
+  for (const a of [tcp, h3]) {
+    requireValid((a.status === null) === (a.headers_ms === null)
+      && (a.headers_ms === null || a.headers_ms <= a.total_ms)
+      && (a.error === null) === (a.prefix_bytes !== null))
+    if (a.error === 'socket_mark') requireValid(!a.alpn && !a.status && a.tcp_ms === null && a.quic_ms === null && a.tls_ms === null)
+    if (a.error === 'version') continue
+    requireValid((a.status === null) === (a.version === null) && (a.error || a.status))
+    if (a.version) requireValid(a.requested === 'h3'
+      ? a.version === 'h3' && a.alpn === 'h3' && a.quic_ms !== null
+      : a.version !== 'h3' && (a.version === 'h2') === (a.alpn === 'h2')
+        && a.tcp_ms !== null && a.tls_ms !== null)
   }
 }
 
