@@ -66,9 +66,13 @@ Hardware validation is pending. The controller never manages FORWARD or the
 external engine. Counter changes do not select a strategy or enter trial scores.
 
 **[M3F.1–4](M3F.md) implemented locally:** offline validation, synthetic matching, explanations, adapter preview, active plan comparison and a tab-local draft editor.
-**M3F.5:** locally verified. Independent review and subsequent owner acceptance
-of the interface (M3F Demo) are both pending. M3G waits for both decisions.
-Keep the M3E cleanup check separate from offline work.
+M3F.4 keeps drafts in tab memory only. M3F resolves an M3A `copy_id` and one-based
+`group`, rejects `partial` or unavailable copies and cannot verify traffic handling.
+Editing a draft leaves the M3C pointer unchanged.
+
+**M3F.5:** local verification and independent technical review complete. M3G still
+requires the owner's manual UI acceptance (M3F Demo). Separately, confirm removal
+of temporary M3E rules before another hardware experiment.
 
 | Step | Deliverable | Acceptance |
 |---|---|---|
@@ -77,27 +81,52 @@ Keep the M3E cleanup check separate from offline work.
 | M3F.3 | One validated plan for matching, trace and zapret2/nfqws2 capability checks | Local `m3f_plan explain`, `project` and `diff`; shared M3A snapshot for both catalogs. Device behavior unverified. |
 | M3F.4 | Svelte draft editor in authenticated `manage-local` on Linux/glibc | Import temporary copies, manage dependencies, explain and compare with Rust, undo or reset. No publication. |
 | M3F.5 | [Isolation matrix](examples/m3f5/matrix.json), authenticated loopback, CLI and Chromium | Only Video TCP changes group across ten queries. Check import, assignment, undo and reset. |
+| M3F.6 (proposed) | Versioned engine method catalog: typed parameters, constraints, engine versions, Lua and resource dependencies | Check function and argument coverage against fixed fixtures. Explain missing dependencies and mark unknown functions unsupported. |
+| M3F.7 (proposed) | Library of built-in, user and imported strategies. Rust validates ordered method calls and values. Svelte renders catalog forms, descriptions, call order and technical parameters. | Build from scratch, reopen from a rule and save a separate variant. Editing a shared strategy leaves other rules unchanged without consent. |
+| M3F.8 (proposed) | Offline subset import, export preview and synthetic search results linked to the library | Reimport preserves meaning and order. Unknown parts stay visible and block application. Repeated results reuse the same strategy. |
 | M3G | Supervised engine control and independent recovery in isolation | Verify revision, rollback on timeout, process loss and reboot before hardware use. |
 | M3H | Persistent installation and opt-in migration | Validate startup, LAN canary, removal and recovery. Keep external rules under owner control. |
+
+M3F.6–8 are local proposals only; work has not started. Keep `service_id` and
+`component_id` separate and retain M3A copy/group references. Future assignments
+must record the tested revision and dependencies automatically, without manual
+hash entry. Revalidate after file replacement or group reordering. Catalog format
+and persistent storage remain open.
+
+**YouTube Video TCP — proposed workflow.** Until engine control, only local
+draft and library actions with synthetic results are available in this workflow.
+
+1. Open `youtube-video-tcp` and choose **Find a strategy**. Inspect candidate
+   parameters, follow progress or cancel.
+2. Record a successful probe against the known revision. For a new supported
+   variant, offer **Save to library** with its source and tested parameters.
+   Parse external tool output separately and check compatibility; assume no JSON contract.
+3. Saving changes no assignments. Explicitly assign the variant to `youtube-video-tcp`
+   in the draft. The diff leaves `youtube-video-quic`, YouTube Web and Discord
+   unchanged. Show that a probe of `r1.googlevideo.com` covers only one host in the rule.
+4. With engine control, request trial application separately, confirm after
+   verification and optionally pin the revision.
 
 The following goals and acceptance gate apply to full M3:
 
 - Import profiles with engine-version metadata and hashes.
-- Keep a registry of previously successful profiles. Only compare results for equivalent targets, paths and transports. Inconclusive runs and common outages must not penalize a profile.
+- Keep successful profiles and trial history by target, protocol, path, network, time and revision. Compare equivalent conditions only. Inconclusive runs and common outages must not penalize a profile.
 - Check the expected configuration revision before any future write or rollback. Preserve intervening operator changes.
-- Run supervised `blockcheck2` and custom real-video probes, serialize competing tests.
-- Compare champion vs challenger; rank success rate, throughput, latency, resource impact.
-- User-confirmed apply; transactional ownership of **BNC-created** firewall rules only.
-- Mandatory verified auto-rollback and recovery on reboot; audit event for every change.
+- Let the user start a bounded, sequential search with supervised `blockcheck2` and custom real-video probes. Try known successes first, then sample distinct strategy families.
+- Serialize competing trials across requests that share an engine or can affect each other’s measurements. A second request must wait or report that a trial is in progress.
+- Repeat baseline and candidate probes. Compare success rate, useful bytes transferred, throughput, latency and resource cost.
+- TCP success leaves QUIC unverified. OUTPUT cannot validate FORWARD. Synthetic Discord Voice checks cannot verify a call.
+- Require user approval for trial application. Recheck the full configuration and control rules before user confirmation. Limit transactions to **BNC-created** firewall rules.
+- Verify independent automatic rollback and recovery after restart or reboot. Audit every change.
 
 Acceptance: canary failure restores last-known-good; simulated SSH loss and controller crash do not strand the gateway; pre-existing queue 200 rules not duplicated or deleted.
 
 ## M4 — Autonomous recovery (guarded)
 
-- Policy thresholds, hysteresis, cooldown, max retries, alerting.
+- Start with recommendations on sustained degradation of a specific component. Set Brume thresholds and hysteresis from local evidence.
 - Re-test known successful alternatives before broad search.
 - Separate TCP/QUIC decisions; do not globally block UDP/443 as an automatic first step.
-- Run in recommendation-only mode before enabling unattended apply.
+- Require separate opt-in for unattended apply. Honor pins and exclusions, enforce cooldown and retry limits, notify the owner and retain M3 rollback safeguards.
 
 Acceptance: no repeated flip-flopping; no changes during unclassified full Internet outage; user-pinned profile stays pinned; evidence of measurable benefit is recorded.
 
