@@ -1,0 +1,8 @@
+# Synthetic M3A group projections only. Do not execute.
+--filter-tcp=443
+--new=video-tcp
+--filter-tcp=443
+--new=video-udp
+--filter-udp=443
+--new=voice-lab
+--filter-udp=55000

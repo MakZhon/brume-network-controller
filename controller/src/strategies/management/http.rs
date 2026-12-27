@@ -16,6 +16,8 @@ struct Session {
     host: String,
     bearer: String,
     slots: Arc<tokio::sync::Semaphore>,
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    draft_slots: Arc<tokio::sync::Semaphore>,
 }
 
 pub fn start(addr: SocketAddrV4) -> io::Result<Router> {
@@ -37,14 +39,18 @@ pub fn start(addr: SocketAddrV4) -> io::Result<Router> {
         },
         bearer: format!("Bearer {token}"),
         slots: Arc::new(tokio::sync::Semaphore::new(8)),
+        #[cfg(all(target_os = "linux", target_env = "gnu"))]
+        draft_slots: Arc::new(tokio::sync::Semaphore::new(2)),
     });
-    Ok(Router::new()
+    let routes = Router::new()
         .route("/api/v1/management/state", get(handle))
         .route("/api/v1/management/preview", post(handle))
         .route("/api/v1/management/apply", post(handle))
         .route("/api/v1/management/confirm", post(handle))
-        .route("/api/v1/management/rollback", post(handle))
-        .with_state(session))
+        .route("/api/v1/management/rollback", post(handle));
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    let routes = routes.route("/api/v1/management/draft", post(draft));
+    Ok(routes.with_state(session))
 }
 
 #[derive(Deserialize)]
@@ -65,7 +71,7 @@ enum Action {
     Decide(Decision, bool),
 }
 
-async fn parse(s: &Session, req: Request) -> Result<Action, StatusCode> {
+fn authorize(s: &Session, req: &Request) -> Result<(), StatusCode> {
     let headers = req.headers();
     let exact = |name: header::HeaderName, value: &str| {
         let mut all = headers.get_all(name).iter();
@@ -78,13 +84,55 @@ async fn parse(s: &Session, req: Request) -> Result<Action, StatusCode> {
         return Err(StatusCode::UNAUTHORIZED);
     }
     if req.method() == Method::GET {
-        return Ok(Action::Read);
+        return Ok(());
     }
     if req.method() != Method::POST || !exact(header::ORIGIN, &format!("http://{}", s.host)) {
         return Err(StatusCode::FORBIDDEN);
     }
     if !exact(header::CONTENT_TYPE, "application/json") {
         return Err(StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    }
+    Ok(())
+}
+
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+async fn draft(State(s): State<Arc<Session>>, req: Request) -> Response {
+    let result = async {
+        authorize(&s, &req)?;
+        let permit = s
+            .draft_slots
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
+        let bytes = tokio::time::timeout(
+            Duration::from_secs(3),
+            axum::body::to_bytes(req.into_body(), 2 * 1024 * 1024),
+        )
+        .await
+        .map_err(|_| StatusCode::REQUEST_TIMEOUT)?
+        .map_err(|_| StatusCode::PAYLOAD_TOO_LARGE)?;
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            match policy::draft::evaluate(&bytes) {
+                Ok(data) => ([(header::CONTENT_TYPE, "application/json")], data).into_response(),
+                Err(message) => (
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    Json(json!({"error":message})),
+                )
+                    .into_response(),
+            }
+        })
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
+    }
+    .await;
+    ([(header::CACHE_CONTROL, "no-store")], result).into_response()
+}
+
+async fn parse(s: &Session, req: Request) -> Result<Action, StatusCode> {
+    authorize(s, &req)?;
+    if req.method() == Method::GET {
+        return Ok(Action::Read);
     }
     let (parts, body) = req.into_parts();
     let bytes = tokio::time::timeout(Duration::from_secs(3), axum::body::to_bytes(body, 2048))

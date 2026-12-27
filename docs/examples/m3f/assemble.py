@@ -1,4 +1,4 @@
-"""Optional WSL-only bridge from the three local YAML documents to JSON on stdout."""
+"""Optional WSL-only bridge from local YAML documents to JSON on stdout."""
 import json
 import sys
 from pathlib import Path
@@ -37,9 +37,14 @@ class Loader(yaml.SafeLoader):
 
 def assemble(root):
     result = {}
-    for name in ("services", "strategies", "bindings"):
-        with (root / (name + ".yaml")).open("rb") as stream:
-            raw = stream.read(65537)
+    for name in ("services", "strategies", "bindings", "domain_lists", "ip_lists"):
+        try:
+            with (root / (name + ".yaml")).open("rb") as stream:
+                raw = stream.read(65537)
+        except FileNotFoundError:
+            if name in ("domain_lists", "ip_lists"):
+                continue
+            raise
         if len(raw) > 65536:
             raise ValueError("Input too large")
         doc = yaml.load(raw, Loader=Loader)
@@ -65,4 +70,4 @@ if __name__ == "__main__":
             sys.exit("M3F JSON exceeds 256 KiB even in compact form")
         sys.stdout.buffer.write(data)
     except (ValueError, OSError, TypeError, RecursionError, yaml.YAMLError):
-        sys.exit("Cannot read the three M3F YAML documents")
+        sys.exit("Cannot read M3F YAML documents")

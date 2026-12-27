@@ -1,0 +1,158 @@
+{
+  "services": [
+    {
+      "id": "youtube",
+      "name": "YouTube",
+      "components": [
+        {
+          "id": "web",
+          "domains": [
+            "youtube.com",
+            "youtu.be"
+          ]
+        },
+        {
+          "id": "video",
+          "domain_list_ids": [
+            "youtube-video"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "discord",
+      "name": "Discord",
+      "components": [
+        {
+          "id": "web",
+          "domain_list_ids": [
+            "discord-web"
+          ]
+        },
+        {
+          "id": "voice",
+          "ip_list_ids": [
+            "voice-lab"
+          ],
+          "networks": [
+            "198.51.100.7",
+            "2001:db8:20::7"
+          ]
+        }
+      ]
+    }
+  ],
+  "strategies": [
+    {
+      "id": "web",
+      "copy_id": "demo",
+      "group": 1
+    },
+    {
+      "id": "video-tcp",
+      "copy_id": "demo",
+      "group": 2
+    },
+    {
+      "id": "video-udp",
+      "copy_id": "demo",
+      "group": 3
+    },
+    {
+      "id": "voice-lab",
+      "copy_id": "demo",
+      "group": 4
+    }
+  ],
+  "bindings": [
+    {
+      "id": "youtube-web",
+      "service_id": "youtube",
+      "component_id": "web",
+      "strategy_id": "web",
+      "filter": {
+        "transport": "tcp",
+        "port": 443
+      },
+      "priority": 100,
+      "enabled": true
+    },
+    {
+      "id": "youtube-video-tcp",
+      "service_id": "youtube",
+      "component_id": "video",
+      "strategy_id": "video-tcp",
+      "filter": {
+        "transport": "tcp",
+        "port": 443
+      },
+      "priority": 100,
+      "enabled": true
+    },
+    {
+      "id": "youtube-video-quic",
+      "service_id": "youtube",
+      "component_id": "video",
+      "strategy_id": "video-udp",
+      "filter": {
+        "transport": "udp",
+        "port": 443,
+        "protocol": "quic"
+      },
+      "priority": 100,
+      "enabled": true
+    },
+    {
+      "id": "discord-web",
+      "service_id": "discord",
+      "component_id": "web",
+      "strategy_id": "web",
+      "filter": {
+        "transport": "tcp",
+        "port": 443
+      },
+      "priority": 100,
+      "enabled": true
+    },
+    {
+      "id": "discord-voice",
+      "service_id": "discord",
+      "component_id": "voice",
+      "strategy_id": "voice-lab",
+      "filter": {
+        "transport": "udp",
+        "port": 55000
+      },
+      "priority": 100,
+      "enabled": true
+    }
+  ],
+  "domain_lists": [
+    {
+      "id": "youtube-video",
+      "domains": [
+        {
+          "suffix": "googlevideo.com"
+        }
+      ]
+    },
+    {
+      "id": "discord-web",
+      "domains": [
+        "discord.com",
+        {
+          "exact": "discord.gg"
+        }
+      ]
+    }
+  ],
+  "ip_lists": [
+    {
+      "id": "voice-lab",
+      "networks": [
+        "192.0.2.16/28",
+        "2001:db8:10::/64"
+      ]
+    }
+  ]
+}

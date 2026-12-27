@@ -1,5 +1,5 @@
 //! Local preview from stdin and an explicitly selected M3A fixture directory.
-use brume_controller::policy::{MAX_INPUT, preview};
+use brume_controller::policy::{MAX_INPUT, compile};
 use std::{
     env,
     io::{self, Read},
@@ -16,7 +16,11 @@ fn main() -> Result<(), String> {
         .take(MAX_INPUT as u64 + 1)
         .read_to_end(&mut bytes)
         .map_err(|e| e.to_string())?;
-    let rows = preview(&bytes, Path::new(&path)).map_err(|e| e.to_string())?;
+    let engine = compile(&bytes, Path::new(&path)).map_err(|e| e.to_string())?;
+    for warning in &engine.warnings {
+        eprintln!("warning: {warning}");
+    }
+    let rows = engine.into_preview();
     serde_json::to_writer_pretty(io::stdout().lock(), &rows).map_err(|e| e.to_string())?;
     println!();
     Ok(())

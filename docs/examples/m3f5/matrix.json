@@ -1,0 +1,53 @@
+[
+  {
+    "name": "youtube-web",
+    "query": {"transport":"tcp","port":443,"domain":"www.youtube.com"},
+    "expected": {"decision":"matched","binding_id":"youtube-web","service_id":"youtube","component_id":"web","strategy":{"id":"web","copy_id":"demo","group":1}}
+  },
+  {
+    "name": "video-tcp",
+    "query": {"transport":"tcp","port":443,"domain":"r1.googlevideo.com"},
+    "expected": {"decision":"matched","binding_id":"youtube-video-tcp","service_id":"youtube","component_id":"video","strategy":{"id":"video-tcp","copy_id":"demo","group":2}},
+    "assigned": {"decision":"matched","binding_id":"youtube-video-tcp","service_id":"youtube","component_id":"video","strategy":{"id":"video-alt-tcp","copy_id":"video-alt","group":1}}
+  },
+  {
+    "name": "video-quic",
+    "query": {"transport":"udp","port":443,"protocol":"quic","domain":"r1.googlevideo.com"},
+    "expected": {"decision":"matched","binding_id":"youtube-video-quic","service_id":"youtube","component_id":"video","strategy":{"id":"video-udp","copy_id":"demo","group":3}}
+  },
+  {
+    "name": "discord-web",
+    "query": {"transport":"tcp","port":443,"domain":"discord.com"},
+    "expected": {"decision":"matched","binding_id":"discord-web","service_id":"discord","component_id":"web","strategy":{"id":"web","copy_id":"demo","group":1}}
+  },
+  {
+    "name": "voice-v4",
+    "query": {"transport":"udp","port":55000,"ip":"192.0.2.17"},
+    "expected": {"decision":"matched","binding_id":"discord-voice","service_id":"discord","component_id":"voice","strategy":{"id":"voice-lab","copy_id":"demo","group":4}}
+  },
+  {
+    "name": "voice-v6",
+    "query": {"transport":"udp","port":55000,"ip":"2001:db8:10::1"},
+    "expected": {"decision":"matched","binding_id":"discord-voice","service_id":"discord","component_id":"voice","strategy":{"id":"voice-lab","copy_id":"demo","group":4}}
+  },
+  {
+    "name": "outside-voice",
+    "query": {"transport":"udp","port":55000,"ip":"192.0.2.32"},
+    "expected": {"decision":"passthrough","binding_id":null,"strategy":null}
+  },
+  {
+    "name": "unrelated",
+    "query": {"transport":"tcp","port":443,"domain":"unrelated.test"},
+    "expected": {"decision":"passthrough","binding_id":null,"strategy":null}
+  },
+  {
+    "name": "private-no-name",
+    "query": {"transport":"tcp","port":443,"ip":"192.168.8.42"},
+    "expected": {"decision":"passthrough","binding_id":null,"strategy":null}
+  },
+  {
+    "name": "wrong-port",
+    "query": {"transport":"tcp","port":8443,"domain":"r1.googlevideo.com"},
+    "expected": {"decision":"passthrough","binding_id":null,"strategy":null}
+  }
+]

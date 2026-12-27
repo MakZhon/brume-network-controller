@@ -1,0 +1,5 @@
+domain_lists:
+  - id: youtube-video
+    domains: [{suffix: googlevideo.com}]
+  - id: discord-web
+    domains: [discord.com, {exact: discord.gg}]

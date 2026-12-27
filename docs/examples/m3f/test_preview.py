@@ -22,6 +22,22 @@ class PreviewTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, (HERE / "demo.json").read_bytes())
 
+    def test_filter_lists_and_atomic_conflict(self):
+        root = HERE.parent / "m3f2"
+        result = self.assemble(root)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, (root / "demo.json").read_bytes())
+        catalog = json.loads(result.stdout)
+        catalog["services"][0]["components"][0]["domains"] = ["r.googlevideo.com"]
+        result = subprocess.run(
+            [PREVIEW, root / "copies"], input=json.dumps(catalog).encode(),
+            capture_output=True, timeout=5
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, b"")
+        for token in (b"youtube-web", b"youtube-video-tcp", b"r.googlevideo.com"):
+            self.assertIn(token, result.stderr)
+
     def test_layout_does_not_break_a_large_valid_catalog(self):
         # One active row keeps the result below the 8192-domain limit.
         domains = [f"{i:x}.io" for i in range(8100)]

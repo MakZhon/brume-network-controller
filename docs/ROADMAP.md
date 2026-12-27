@@ -65,17 +65,18 @@ single resolved IPv4. The owner controls the experimental rule window separately
 Hardware validation is pending. The controller never manages FORWARD or the
 external engine. Counter changes do not select a strategy or enter trial scores.
 
-**[M3F.1](M3F.md) implemented locally:** offline catalog validation and preview.
-Later steps remain proposals.
+**[M3F.1–4](M3F.md) implemented locally:** offline validation, synthetic matching, explanations, adapter preview, active plan comparison and a tab-local draft editor.
+**M3F.5:** locally verified. Independent review and subsequent owner acceptance
+of the interface (M3F Demo) are both pending. M3G waits for both decisions.
 Keep the M3E cleanup check separate from offline work.
 
 | Step | Deliverable | Acceptance |
 |---|---|---|
 | M3F.1 | Composite service/component keys, filters, bindings and M3A groups by copy ID and group number | Four example rows, no ambiguity between two web components, invalid references reject the whole preview. |
-| M3F.2 | Domain suffixes at label boundaries, exclusions, optional IP/CIDR and application protocol, conflict diagnostics | Unknown host stays unchanged for domain rules, equal-priority overlaps fail, shadowed rules reported. |
-| M3F.3 | One validated plan for the simulator and adapter preview | Explain each match, detect unsupported features and show a diff without invoking an engine. |
-| M3F.4 | Svelte services view and draft editor | Validate, inspect changes and discard drafts without altering the active system. |
-| M3F.5 | Repeatable isolation tests on fixtures and loopback | Editing one binding leaves unrelated components, protocols and control destinations unchanged. |
+| M3F.2 | Named lists, domain exact/suffix, IPv4/IPv6 prefixes, selectors, local exclusions, ports and explicit protocol | YouTube by name and synthetic Discord Voice without a name. Pending evidence can defer decisions. Conflicting equal priorities give a witness; full coverage gives a warning. |
+| M3F.3 | One validated plan for matching, trace and zapret2/nfqws2 capability checks | Local `m3f_plan explain`, `project` and `diff`; shared M3A snapshot for both catalogs. Device behavior unverified. |
+| M3F.4 | Svelte draft editor in authenticated `manage-local` on Linux/glibc | Import temporary copies, manage dependencies, explain and compare with Rust, undo or reset. No publication. |
+| M3F.5 | [Isolation matrix](examples/m3f5/matrix.json), authenticated loopback, CLI and Chromium | Only Video TCP changes group across ten queries. Check import, assignment, undo and reset. |
 | M3G | Supervised engine control and independent recovery in isolation | Verify revision, rollback on timeout, process loss and reboot before hardware use. |
 | M3H | Persistent installation and opt-in migration | Validate startup, LAN canary, removal and recovery. Keep external rules under owner control. |
 
@@ -112,6 +113,7 @@ Acceptance: corrupt/unsupported release rejected before activation; failed upgra
 
 ## M6 — Telegram local proxy and routing providers
 
+- Before designing a DNS cache, investigate the actual firmware's dnsmasq, ipset and conntrack capabilities. Use [b4](REFERENCES.md) as a design reference for per-client DNS observations, TTL expiry, ambiguity on shared CDN addresses and route selection before the first packet. Evaluate what is knowable at that time; a later hostname cannot retroactively select that route. No address learning in M3F.2.
 - Manage local `tg-ws-proxy-go`, config/secrets, procd supervision, LAN bind, link generation and upstream status.
 - Document one-time client configuration and test message/file paths. Document voice-call limitations.
 - Optional later integration of VPN/WireGuard/AmneziaWG/sing-box and destination-based routing; do not merge until existing OpenWrt21 support is validated.

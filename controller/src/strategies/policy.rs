@@ -1,11 +1,22 @@
-//! Offline M3F.1 reference resolution. No network, activation or engine arguments.
+//! Offline catalog and synthetic traffic decisions. No network or engine actions.
 use super::{Registry, directory, valid_id, wire};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
     num::NonZeroU16,
     path::Path,
+    sync::Arc,
 };
+mod analysis;
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+pub(crate) mod draft;
+mod matching;
+mod plan;
+pub use plan::{compare, report_json};
+mod targets;
+use matching::FilterInput;
+pub use matching::{Decision, Protocol, TrafficFilter};
+use targets::{Component, DomainList, IpList, Lists, Selector, TargetInput};
 
 macro_rules! id {
     ($name:ident) => {
@@ -29,6 +40,8 @@ id!(ComponentId);
 id!(BindingId);
 id!(StrategyId);
 id!(CopyId);
+id!(DomainListId);
+id!(IpListId);
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 pub struct ComponentKey {
@@ -39,6 +52,10 @@ pub struct ComponentKey {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Catalog {
+    #[serde(default, deserialize_with = "wire::objects")]
+    domain_lists: Vec<DomainList>,
+    #[serde(default, deserialize_with = "wire::objects")]
+    ip_lists: Vec<IpList>,
     #[serde(deserialize_with = "wire::objects")]
     services: Vec<Service>,
     #[serde(deserialize_with = "wire::objects")]
@@ -56,13 +73,6 @@ struct Service {
     components: Vec<Component>,
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Component {
-    id: ComponentId,
-    domains: Vec<String>,
-}
-
 #[derive(Deserialize, Serialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct StrategyRef {
@@ -71,19 +81,18 @@ pub struct StrategyRef {
     pub group: NonZeroU16,
 }
 
-#[derive(Deserialize, Serialize, Copy, Clone)]
+#[derive(Debug, Deserialize, Serialize, Copy, Clone, Eq, PartialEq, Ord, PartialOrd)]
 #[serde(rename_all = "lowercase")]
 pub enum Transport {
     Tcp,
     Udp,
 }
 
-#[derive(Deserialize, Serialize, Copy, Clone)]
-#[serde(deny_unknown_fields)]
-pub struct TrafficFilter {
-    #[serde(deserialize_with = "wire::tag")]
-    pub transport: Transport,
-    pub port: NonZeroU16,
+// Optional fields may be absent, but an explicit null is never a wildcard.
+fn present<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(d).map(Some)
 }
 
 // Flat input DTO keeps strict unknown-field checking with Serde.
@@ -95,20 +104,55 @@ struct Binding {
     component_id: ComponentId,
     strategy_id: StrategyId,
     #[serde(deserialize_with = "wire::object")]
-    filter: TrafficFilter,
+    filter: FilterInput,
+    #[serde(default, deserialize_with = "present")]
+    exclude: Option<wire::Object<TargetInput>>,
     priority: u32,
     enabled: bool,
 }
+
+const MAX_ROWS: usize = 256;
+const TIE_WORDS: usize = MAX_ROWS.div_ceil(64);
 
 #[derive(Serialize)]
 pub struct ResolvedBinding {
     pub id: BindingId,
     #[serde(flatten)]
     pub target: ComponentKey,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub domains: Vec<String>,
+    #[serde(skip_serializing_if = "Selector::legacy")]
+    selectors: Arc<[Selector]>,
+    #[serde(skip_serializing_if = "Selector::empty")]
+    exclude: Selector,
+    #[serde(skip)]
+    possible: Vec<bool>,
+    #[serde(skip)]
+    hostlist: bool,
+    #[serde(skip)]
+    other_transport: bool,
+    #[serde(skip)]
+    service_name: Arc<str>,
+    #[serde(skip)]
+    warning: Option<&'static str>,
+    // Earlier overlapping equivalent rows, indexed in the sorted active plan.
+    #[serde(skip)]
+    ties: [u64; TIE_WORDS],
     pub strategy: StrategyRef,
     pub filter: TrafficFilter,
     pub priority: u32,
+}
+
+impl ResolvedBinding {
+    fn same_action(&self, other: &Self) -> bool {
+        self.strategy.copy_id == other.strategy.copy_id
+            && self.strategy.group == other.strategy.group
+    }
+}
+
+pub struct Engine {
+    rows: Vec<ResolvedBinding>,
+    pub warnings: Vec<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -125,6 +169,12 @@ pub enum Error {
     Limit,
     #[error("unreadable or incomplete M3A directory")]
     Directory,
+    #[error("invalid target: {0}")]
+    Target(String),
+    #[error("invalid synthetic request: {0}")]
+    Request(&'static str),
+    #[error("equal-priority conflict: {0} and {1}; example: {2}")]
+    Conflict(String, String, String),
 }
 
 fn domain(value: &str) -> Option<String> {
@@ -152,31 +202,30 @@ fn domain(value: &str) -> Option<String> {
 }
 
 impl Catalog {
-    fn resolve(self, registry: &Registry) -> Result<Vec<ResolvedBinding>, Error> {
-        let mut services = BTreeSet::new();
+    fn resolve(self, registry: &Registry) -> Result<Engine, Error> {
+        let mut lists = Lists::new(self.domain_lists, self.ip_lists)?;
+        let mut services = BTreeMap::new();
         let mut components = BTreeMap::new();
         for service in self.services {
-            if !services.insert(service.id.clone())
-                || !super::printable(&service.name)
+            if !super::printable(&service.name)
                 || service.components.is_empty()
+                || services
+                    .insert(service.id.clone(), Arc::<str>::from(service.name))
+                    .is_some()
             {
                 return Err(Error::Component(service.id.0));
             }
             for component in service.components {
                 let key = ComponentKey {
                     service_id: service.id.clone(),
-                    component_id: component.id,
+                    component_id: component.id.clone(),
                 };
                 let invalid =
                     || Error::Component(format!("{}/{}", key.service_id.0, key.component_id.0));
-                if component.domains.is_empty() || components.contains_key(&key) {
+                if components.contains_key(&key) {
                     return Err(invalid());
                 }
-                let mut domains = BTreeSet::new();
-                for raw in component.domains {
-                    domains.insert(domain(&raw).ok_or_else(invalid)?);
-                }
-                components.insert(key, domains);
+                components.insert(key, component.resolve(&mut lists)?);
             }
         }
 
@@ -203,7 +252,8 @@ impl Catalog {
 
         let mut ids = BTreeSet::new();
         let mut rows = Vec::new();
-        let mut domain_count = 0;
+        let mut terms = 0;
+        let mut selector_count = 0;
         for binding in self.bindings {
             let invalid = |reason| Error::Binding(binding.id.0.clone(), reason);
             if !ids.insert(binding.id.clone()) {
@@ -213,42 +263,46 @@ impl Catalog {
                 service_id: binding.service_id,
                 component_id: binding.component_id,
             };
-            let domains = components
+            let selectors = components
                 .get(&target)
                 .ok_or_else(|| invalid("unknown service/component pair"))?;
             let (strategy, group) = strategies
                 .get(&binding.strategy_id)
                 .ok_or_else(|| invalid("unknown strategy"))?;
-            let protocol = match binding.filter.transport {
-                Transport::Tcp => "TCP",
-                Transport::Udp => "UDP",
+            let filter = binding.filter.resolve(group).map_err(invalid)?;
+            let exclude = match binding.exclude {
+                Some(wire::Object(input)) => lists.expand(input)?,
+                None => Selector::default(),
             };
-            if !group
-                .filters
-                .iter()
-                .any(|f| f.protocol == protocol && f.port == Some(binding.filter.port.get()))
-            {
-                return Err(invalid("transport or port incompatible with group"));
-            }
             if !binding.enabled {
                 continue;
             }
-            domain_count += domains.len();
-            if domain_count > 8192 {
+            terms += selectors.iter().map(Selector::len).sum::<usize>() + exclude.len();
+            selector_count += selectors.len();
+            if terms > 8192 || selector_count > 512 || rows.len() >= MAX_ROWS {
                 return Err(Error::Limit);
             }
             rows.push(ResolvedBinding {
+                service_name: services[&target.service_id].clone(),
+                hostlist: group.hostlist,
+                other_transport: group.filters.len() > 1,
+                warning: None,
+                ties: [0; TIE_WORDS],
                 id: binding.id,
                 target,
-                domains: domains.iter().cloned().collect(),
+                domains: Vec::new(),
+                selectors: selectors.clone(),
+                possible: vec![false; selectors.len()],
+                exclude,
                 strategy: strategy.clone(),
-                filter: binding.filter,
+                filter,
                 priority: binding.priority,
             });
         }
-        // Stable display order only. Overlap analysis belongs to M3F.2.
+        // Equivalent actions at the same priority retain declaration order.
         rows.sort_by_key(|row| row.priority);
-        Ok(rows)
+        let warnings = analysis::check(&mut rows)?;
+        Ok(Engine { rows, warnings })
     }
 }
 
@@ -256,19 +310,49 @@ pub const MAX_INPUT: usize = 256 * 1024;
 
 /// Read local .args projections with M3A's bounded reader. Never loads trial data.
 pub fn preview(input: &[u8], copies: &Path) -> Result<Vec<ResolvedBinding>, Error> {
+    Ok(compile(input, copies)?.into_preview())
+}
+
+impl Engine {
+    pub fn into_preview(mut self) -> Vec<ResolvedBinding> {
+        for row in &mut self.rows {
+            if Selector::legacy(&row.selectors) {
+                row.domains = row.selectors[0]
+                    .suffix
+                    .keys()
+                    .map(ToString::to_string)
+                    .collect();
+            }
+        }
+        self.rows
+    }
+}
+
+pub fn compile(input: &[u8], copies: &Path) -> Result<Engine, Error> {
+    parse_catalog(input)?.resolve(&snapshot(copies)?)
+}
+
+fn parse_catalog(input: &[u8]) -> Result<Catalog, Error> {
     if input.len() > MAX_INPUT {
         return Err(Error::Limit);
     }
     let wire::Object(catalog): wire::Object<Catalog> =
         serde_json::from_slice(input).map_err(|e| Error::Schema(e.line(), e.column()))?;
+    Ok(catalog)
+}
+
+fn snapshot(copies: &Path) -> Result<Registry, Error> {
     let dir = directory(copies).map_err(|_| Error::Directory)?;
     let mut registry = Registry::default();
     registry.scan_copies(&dir, false);
     if !registry.warnings.is_empty() {
         return Err(Error::Directory);
     }
-    catalog.resolve(&registry)
+    Ok(registry)
 }
+
+#[cfg(test)]
+mod filter_tests;
 
 #[cfg(test)]
 mod tests {

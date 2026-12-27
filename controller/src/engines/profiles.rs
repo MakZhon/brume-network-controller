@@ -12,7 +12,7 @@ pub(crate) struct Filter {
 pub(crate) struct Group {
     number: usize,
     pub filters: Vec<Filter>,
-    hostlist: bool,
+    pub(crate) hostlist: bool,
 }
 
 impl Group {

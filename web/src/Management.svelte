@@ -3,6 +3,9 @@
   import { RefreshCw, History, GitCompare, LockKeyhole } from '@lucide/svelte'
   import { compare } from './internet'
   import Differences from './Differences.svelte'
+  import Editor from './draft/Editor.svelte'
+  let editing = $state(false)
+  let visited = $state(false)
   import { management, outcomes, StandError, type Preview, type Report, type Revision } from './management'
 
   let input = $state('')
@@ -19,6 +22,7 @@
   const remaining = $derived(Math.ceil((report?.remaining_ms ?? 0) / 1000))
 
   function logout() {
+    visited = editing = false
     readId++
     token = input = message = error = ''
     report = preview = undefined
@@ -45,6 +49,7 @@
         message = 'Состояние изменилось. Сравните версии заново.'
       }
       report = data
+      if (data.state.pending) editing = false
       error = ''
     } catch (e) {
       if (id === readId) failure(e)
@@ -103,12 +108,17 @@
 {/snippet}
 
 <div class="title-row">
-  <h1>Стратегии → Управление</h1>
+  <h1>{editing ? 'Сервисы и стратегии' : 'Стратегии → Управление'}</h1>
   {#if report}
-    <button class="refresh" onclick={read} disabled={busy}><RefreshCw size={16}/>Обновить</button>
+    <button class="refresh" onclick={()=>{visited=true; editing=!editing}} disabled={busy || !!pending}><GitCompare size={16}/>{editing ? 'Управление' : 'Редактор сервисов'}</button>
+    {#if !editing}<button class="refresh" onclick={read} disabled={busy}><RefreshCw size={16}/>Обновить</button>{/if}
     <button onclick={logout} disabled={busy}>Выйти</button>
   {/if}
 </div>
+{#if report}
+  <div hidden={!editing}>{#if editing || visited}<Editor {token} active={editing}/>{/if}</div>
+{/if}
+<div hidden={editing && !pending}>
 <p class="notice"><strong>Локальный стенд · Brume не изменяется</strong> · Движок имитируется</p>
 {#if error}<p role="alert" class="notice error">{error}</p>{/if}
 {#if message}<p role="status" class="notice">{message}</p>{/if}
@@ -202,7 +212,12 @@
   </section>
 {/if}
 
+</div>
 <style>
+  @media(max-width:700px){
+    .title-row h1 {grid-column:1/-1;margin-bottom:8px}
+    .title-row {grid-template-columns:auto auto;gap:10px}
+  }
   .card { margin: var(--gap) 0; overflow-wrap: anywhere }
   form, .actions, .versions { display:flex; gap:16px; align-items:center; flex-wrap:wrap; margin:18px 0 }
   .versions { align-items:flex-start; gap:24px }

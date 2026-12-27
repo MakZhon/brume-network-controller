@@ -1,4 +1,8 @@
 //! End-to-end loopback test, including a real orphaned recovery process.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[path = "management/isolation.rs"]
+mod isolation;
+
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -112,6 +116,80 @@ impl Lab {
         assert_eq!(p["to"]["groups"][2]["filters"][0]["protocol"], "UDP");
         json!({"plan":p["plan"]})
     }
+}
+
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[test]
+fn draft_is_authenticated_bounded_and_stateless() {
+    let dir = std::env::temp_dir().join(format!("bnc-draft-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let mut lab = Lab {
+        dir,
+        addr: String::new(),
+        child: None,
+        token: String::new(),
+    };
+    lab.start();
+    let root = lab.dir.join("local/m3c");
+    let initial = snapshot_files(&root);
+    let mut body =
+        json!({"catalog":include_str!("../../docs/examples/m3f2/demo.json"),"copies":[]});
+    lab.request("draft", body.clone(), 401, "wrong", "", &lab.addr);
+    lab.request(
+        "draft",
+        body.clone(),
+        403,
+        &lab.token,
+        "",
+        "example.invalid",
+    );
+    lab.request(
+        "draft",
+        body.clone(),
+        403,
+        &lab.token,
+        "Origin: null\r\n",
+        &lab.addr,
+    );
+    lab.call("draft?debug=1", body.clone(), 403);
+    lab.call("preview", body.clone(), 413);
+    assert_eq!(
+        lab.call("draft", body.clone(), 200)["project"]["profiles"]
+            .as_array()
+            .unwrap()
+            .len(),
+        5
+    );
+    body["copies"] = json!([{"id":"extra","data":data_encoding::BASE64.encode(b"--filter-tcp=443 --hostlist=demo-page.invalid")}]);
+    let report = lab.call("draft", body.clone(), 200);
+    assert_eq!(report["copies"]["copies"][1]["groups"][0]["hostlist"], true);
+    assert_eq!(report["diff"]["changes"], json!([]));
+    body["copies"] = json!([]);
+    assert_eq!(
+        lab.call("draft", body, 200)["copies"]["copies"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    // JSON string quotes count toward the exact transport limit.
+    lab.call("draft", json!("x".repeat(2 * 1024 * 1024 - 2)), 422);
+    lab.call("draft", json!("x".repeat(2 * 1024 * 1024 - 1)), 413);
+    assert!(snapshot_files(&root) == initial);
+}
+
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn snapshot_files(dir: &std::path::Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
+    let mut out = std::collections::BTreeMap::new();
+    for item in fs::read_dir(dir).unwrap() {
+        let path = item.unwrap().path();
+        if path.is_dir() {
+            out.extend(snapshot_files(&path));
+        } else {
+            out.insert(path.clone(), fs::read(path).unwrap());
+        }
+    }
+    out
 }
 
 #[test]

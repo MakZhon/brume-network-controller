@@ -26,13 +26,13 @@ export type Report = {
 
 export class StandError extends Error {
   readonly status: number
-  constructor(status: number) {
-    super('Local stand request failed')
+  constructor(status: number, message='Локальный запрос отклонён') {
+    super(message)
     this.status = status
   }
 }
 
-type Action = 'preview' | 'apply' | 'confirm' | 'rollback'
+type Action = 'preview' | 'apply' | 'confirm' | 'rollback' | 'draft'
 export async function management(token: string, action?: Action, body?: object) {
   if (location.hostname !== '127.0.0.1' || !/^[a-f0-9]{64}$/.test(token)) throw new StandError(401)
   const response = await fetch(`/api/v1/management/${action ?? 'state'}`, {
@@ -42,6 +42,7 @@ export async function management(token: string, action?: Action, body?: object) 
     mode: 'same-origin', redirect: 'error', cache: 'no-store', credentials: 'omit',
     signal: AbortSignal.timeout(6500),
   })
+  if (action==='draft' && response.status===422) throw new StandError(422,(await response.json()).error)
   if (!response.ok) throw new StandError(response.status)
   return response.json()
 }

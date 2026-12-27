@@ -38,6 +38,17 @@ async fn status(app: &Router, scenario: &str) -> Value {
 }
 
 #[tokio::test]
+async fn mock_has_no_draft_endpoint() {
+    request(
+        &router(),
+        "POST",
+        "/api/v1/management/draft",
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+}
+
+#[tokio::test]
 async fn default_snapshot_and_sections_are_consistent() {
     let app = router();
     let health = request(&app, "GET", "/healthz", StatusCode::OK).await;

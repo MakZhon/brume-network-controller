@@ -1,0 +1,4 @@
+# Synthetic addresses for offline tests, unrelated to live Discord servers.
+ip_lists:
+  - id: voice-lab
+    networks: [192.0.2.16/28, "2001:db8:10::/64"]

@@ -1,0 +1,37 @@
+bindings:
+  - id: youtube-web
+    service_id: youtube
+    component_id: web
+    strategy_id: web
+    filter: {transport: tcp, port: 443}
+    priority: 100
+    enabled: true
+  - id: youtube-video-tcp
+    service_id: youtube
+    component_id: video
+    strategy_id: video-tcp
+    filter: {transport: tcp, port: 443}
+    priority: 100
+    enabled: true
+  - id: youtube-video-quic
+    service_id: youtube
+    component_id: video
+    strategy_id: video-udp
+    filter: {transport: udp, port: 443, protocol: quic}
+    priority: 100
+    enabled: true
+  - id: discord-web
+    service_id: discord
+    component_id: web
+    strategy_id: web
+    filter: {transport: tcp, port: 443}
+    priority: 100
+    enabled: true
+  - id: discord-voice
+    service_id: discord
+    component_id: voice
+    strategy_id: voice-lab
+    # Synthetic port, not a Discord default.
+    filter: {transport: udp, port: 55000}
+    priority: 100
+    enabled: true

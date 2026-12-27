@@ -1,0 +1,5 @@
+strategies:
+  - {id: web, copy_id: demo, group: 1}
+  - {id: video-tcp, copy_id: demo, group: 2}
+  - {id: video-udp, copy_id: demo, group: 3}
+  - {id: voice-lab, copy_id: demo, group: 4}

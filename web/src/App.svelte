@@ -104,7 +104,7 @@
     </div>
     <nav aria-label="Разделы">
       {#if managing}
-        <span><Layers size={17}/> Стратегии</span>
+        <span style="display:flex;align-items:center;gap:8px"><Layers size={17}/> Стратегии</span>
       {:else if live?.source === 'internet'}
         <button aria-current={!showStrategies ? 'page' : undefined} onclick={() => showStrategies = false}>
           <Globe size={17}/>Интернет

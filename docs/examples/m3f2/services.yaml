@@ -1,0 +1,16 @@
+services:
+  - id: youtube
+    name: YouTube
+    components:
+      - id: web
+        domains: [youtube.com, youtu.be]
+      - id: video
+        domain_list_ids: [youtube-video]
+  - id: discord
+    name: Discord
+    components:
+      - id: web
+        domain_list_ids: [discord-web]
+      - id: voice
+        ip_list_ids: [voice-lab]
+        networks: [198.51.100.7, "2001:db8:20::7"]
