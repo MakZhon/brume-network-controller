@@ -1,0 +1,8 @@
+{
+  "schema": 1, "method": "oob", "transport": "tcp", "event": "data",
+  "arguments": [{"key": "urp", "value": "e"}],
+  "inventory": {
+    "release": "fixture", "complete": true, "resources": [],
+    "libraries": ["zapret-lib.lua", "zapret-antidpi.lua"], "loaded_functions": ["oob"]
+  }
+}

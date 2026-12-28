@@ -55,7 +55,7 @@ class Groups(unittest.TestCase):
     def test_examples_and_list(self):
         catalog = self.cli("list")
         self.assertEqual(catalog["declared_groups"], GROUPS)
-        self.assertEqual(catalog["builtin_revision"], "bnc-2026-12-28.1")
+        self.assertEqual(catalog["builtin_revision"], "bnc-2026-12-28.2")
         self.assertEqual(catalog["custom_revision"], "custom-1")
         shared = catalog["group_catalog"]
         self.assertEqual(shared["schema"], 1)

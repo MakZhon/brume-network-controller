@@ -85,6 +85,8 @@ pub struct Report {
     pub checked_groups: BTreeMap<String, Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub symbolic_positions: Option<SymbolicPositions>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub urgent_boundaries: BTreeMap<String, UrgentBoundary>,
     pub declared_groups_only: Vec<String>,
     pub release: Option<String>,
     pub compatibility: Compatibility,
@@ -208,8 +210,26 @@ impl Catalog {
         {
             return Err("invalid call shape or too many arguments".into());
         }
-        let call: Call =
-            serde_json::from_slice(bytes).map_err(|_| self.group_catalog.shape_error(&shape))?;
+        let call: Call = serde_json::from_slice(bytes).map_err(|_| {
+            // A valid urp must not mask a group or inventory error. Only
+            // inspect the original argument records on the error path so
+            // escaped duplicate keys remain visible to the typed decoder.
+            #[derive(Deserialize)]
+            struct Records<'a> {
+                #[serde(borrow)]
+                arguments: Vec<&'a RawValue>,
+            }
+            if let Ok(records) = serde_json::from_slice::<Records<'_>>(bytes) {
+                for (i, record) in records.arguments.iter().enumerate() {
+                    if shape["arguments"][i]["key"] == "urp"
+                        && serde_json::from_str::<Argument<'_>>(record.get()).is_err()
+                    {
+                        return "urp: invalid argument record".into();
+                    }
+                }
+            }
+            self.group_catalog.shape_error(&shape)
+        })?;
         if call.schema != SCHEMA {
             return Err("unsupported schema".into());
         }
@@ -225,6 +245,9 @@ impl Catalog {
                     )
             )
         {
+            if call.arguments.iter().any(|a| a.key == "urp") {
+                return Err("urp: incompatible transport or event".into());
+            }
             return Err("incompatible transport or event".into());
         }
         let checked_groups = self.group_catalog.check(
@@ -239,6 +262,7 @@ impl Catalog {
             .iter()
             .find_map(groups::GroupInput::payload);
         let mut symbolic = SymbolicPositions::new(call.event, payload);
+        let mut urgent_boundaries = BTreeMap::new();
         let mut checked = BTreeSet::new();
         let mut numbers = BTreeMap::new();
         let mut resources = BTreeSet::new();
@@ -253,6 +277,18 @@ impl Catalog {
             }
             if let Field::Unsupported(reason) = &p.field {
                 return Err(format!("{}: {reason}", p.key));
+            }
+            if let Field::UrgentPointer(spec) = &p.field {
+                if let Some(boundary) = symbolic.check_urgent(
+                    &self.position_catalog,
+                    call.transport,
+                    &p.key,
+                    spec,
+                    arg.value,
+                )? {
+                    urgent_boundaries.insert(p.key.clone(), boundary);
+                }
+                continue;
             }
             if matches!(p.field, Field::Position | Field::Positions { .. }) {
                 symbolic.check_field(&self.position_catalog, call.transport, p, arg.value)?;
@@ -312,6 +348,7 @@ impl Catalog {
                 .collect(),
             checked_groups,
             symbolic_positions: symbolic.finish(),
+            urgent_boundaries,
             release: call.inventory.and_then(|i| i.release),
             compatibility,
             tested: false,

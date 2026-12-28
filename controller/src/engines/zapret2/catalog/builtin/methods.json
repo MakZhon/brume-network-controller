@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "revision": "bnc-2026-12-28.1",
+  "revision": "bnc-2026-12-28.2",
   "methods": [
     {
       "id": "drop",
@@ -1119,11 +1119,18 @@
         },
         {
           "key": "urp",
-          "name": "Указатель срочных данных",
+          "name": "Позиция срочного байта",
           "field": {
-            "range": {
-              "min": 0,
-              "max": 65535
+            "urgent_pointer": {
+              "unit": "bytes",
+              "numeric": {"name": "Число (диапазон BNC)", "min": 0, "max": 65535},
+              "boundaries": {"b": "Начало данных", "e": "Конец данных"},
+              "position": {
+                "name": "Маркер и смещение в байтах",
+                "catalog": "position_catalog",
+                "required": ["marker", "offset"],
+                "offset": {"min": -32768, "max": 32767}
+              }
             }
           }
         }

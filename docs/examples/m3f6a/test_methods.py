@@ -28,7 +28,7 @@ class Methods(unittest.TestCase):
 
     def test_catalog(self):
         catalog = self.run_cli("list")
-        self.assertEqual(catalog["builtin_revision"], "bnc-2026-12-28.1")
+        self.assertEqual(catalog["builtin_revision"], "bnc-2026-12-28.2")
         methods = [m for m in catalog["methods"] if m["source"] == "builtin"]
         self.assertEqual(len(methods), 26)
         self.assertEqual(sum(len(m["parameters"]) for m in methods), 86)

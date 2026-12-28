@@ -54,7 +54,7 @@ class Positions(unittest.TestCase):
 
     def test_list_show_and_contexts(self):
         catalog = self.cli("list")
-        self.assertEqual(catalog["builtin_revision"], "bnc-2026-12-28.1")
+        self.assertEqual(catalog["builtin_revision"], "bnc-2026-12-28.2")
         self.assertEqual(catalog["custom_revision"], "custom-1")
         self.assertEqual(catalog["group_catalog"]["revision"], "groups-2026-12-28.2")
         meta = catalog["position_catalog"]

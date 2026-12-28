@@ -43,6 +43,72 @@ struct Offset {
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
+struct UrgentNumber {
+    name: String,
+    min: u16,
+    max: u16,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct BoundaryLabels {
+    b: String,
+    e: String,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct MarkerReference {
+    name: String,
+    catalog: String,
+    required: [String; 2],
+    offset: Offset,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct UrgentPointer {
+    unit: String,
+    numeric: UrgentNumber,
+    boundaries: BoundaryLabels,
+    position: MarkerReference,
+}
+
+impl UrgentPointer {
+    pub(super) fn valid(&self) -> bool {
+        self.unit == "bytes"
+            && text(&self.numeric.name)
+            && self.numeric.min == 0
+            && self.numeric.max == u16::MAX
+            && text(&self.boundaries.b)
+            && text(&self.boundaries.e)
+            && self.boundaries.b != self.boundaries.e
+            && text(&self.position.name)
+            && self.position.catalog == "position_catalog"
+            && self.position.required == ["marker", "offset"]
+            && self.position.offset.min == i16::MIN
+            && self.position.offset.max == i16::MAX
+    }
+}
+
+#[derive(Deserialize, Serialize, Debug)]
+#[serde(rename_all = "lowercase")]
+pub enum UrgentBoundary {
+    #[serde(rename(deserialize = "b"))]
+    Begin,
+    #[serde(rename(deserialize = "e"))]
+    End,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WrappedPosition<'a> {
+    #[serde(borrow)]
+    position: &'a RawValue,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct PositionCatalog {
     schema: u8,
     revision: String,
@@ -150,6 +216,40 @@ impl SymbolicPositions {
 
     pub(super) fn finish(self) -> Option<Self> {
         (!self.items.is_empty()).then_some(self)
+    }
+
+    pub(super) fn check_urgent(
+        &mut self,
+        catalog: &PositionCatalog,
+        transport: Transport,
+        key: &str,
+        spec: &UrgentPointer,
+        raw: &RawValue,
+    ) -> Result<Option<UrgentBoundary>> {
+        // Dispatch by JSON shape: a unit enum can also deserialize from an
+        // object, and ordinary positions would accept a nested integer.
+        let value = raw.get();
+        if value.starts_with('"') {
+            return serde_json::from_str::<UrgentBoundary>(value)
+                .map(Some)
+                .map_err(|_| format!("{key}: expected boundary b or e"));
+        }
+        if value.starts_with('{') {
+            let wrapper: WrappedPosition = serde_json::from_str(value)
+                .map_err(|_| format!("{key}: expected only position"))?;
+            if !wrapper.position.get().starts_with('{') {
+                return Err(format!("{key}: position must be a marker object"));
+            }
+            self.check_one(catalog, transport, key, None, wrapper.position)?;
+        } else {
+            let n: u16 = serde_json::from_str(value).map_err(|_| {
+                format!("{key}: expected integer 0..65535, b, e or wrapped position")
+            })?;
+            if !(spec.numeric.min..=spec.numeric.max).contains(&n) {
+                return Err(format!("{key}: out of range"));
+            }
+        }
+        Ok(None)
     }
 
     pub(super) fn check_field(

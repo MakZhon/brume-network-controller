@@ -29,7 +29,7 @@ fn group(name: &str, key: &str, value: Value) -> Value {
 fn independent_group_inventory_and_method_matrix() {
     let c = Catalog::embedded().unwrap();
     let list = serde_json::to_value(&c).unwrap();
-    assert_eq!(list["builtin_revision"], "bnc-2026-12-28.1");
+    assert_eq!(list["builtin_revision"], "bnc-2026-12-28.2");
     let groups = list["group_catalog"]["groups"].as_array().unwrap();
     assert_eq!(groups.len(), 7);
     let mut fields = (0, 0);

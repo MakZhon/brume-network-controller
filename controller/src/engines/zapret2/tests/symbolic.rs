@@ -41,6 +41,84 @@ fn report(c: &Catalog, input: &Value) -> Value {
 }
 
 #[test]
+fn urgent_forms_are_independent_on_one_catalog() {
+    let c = Catalog::embedded().unwrap();
+    let run = |v| report(&c, &request("oob", "data", "urp", v));
+    let baseline = run(json!(0));
+    assert_eq!(baseline, run(json!(65535)));
+    assert!(baseline.get("urgent_boundaries").is_none());
+    assert!(baseline.get("symbolic_positions").is_none());
+    for &(name, _, _) in MARKERS {
+        for offset in [i16::MIN, 0, i16::MAX] {
+            let obj = json!({"marker":name,"offset":offset});
+            let result = run(json!({"position":obj}));
+            let reference = report(&c, &request("fakedsplit", "data", "pos", obj));
+            let mut expected = reference["symbolic_positions"].clone();
+            expected["items"][0]["field"] = json!("urp");
+            assert_eq!(result["symbolic_positions"], expected);
+            assert!(result.get("urgent_boundaries").is_none());
+        }
+    }
+    for (value, label) in [("b", "begin"), ("e", "end")] {
+        let mut expected = baseline.clone();
+        expected["urgent_boundaries"] = json!({"urp":label});
+        assert_eq!(run(json!(value)), expected);
+    }
+    assert_eq!(run(json!(0)), baseline);
+    let omitted = report(&c, &call("oob", "data", json!([])));
+    assert_eq!(omitted["checked"], json!([]));
+    assert!(omitted.get("urgent_boundaries").is_none());
+}
+
+#[test]
+fn valid_urp_preserves_group_diagnostics() {
+    let c = Catalog::embedded().unwrap();
+    for value in [json!(0), json!("e"), json!({"position":marker("host")})] {
+        let mut input = request("oob", "data", "urp", value);
+        input["group_arguments"] = json!([{
+            "group":"rawsend",
+            "arguments":[{"key":"repeats","value":2,"extra":"PRIVATE_TEST"}]
+        }]);
+        let error = check(&c, &input).unwrap_err();
+        assert!(error.contains("rawsend.repeats"), "{error}");
+        assert!(!error.contains("urp") && !error.contains("PRIVATE_TEST"));
+        input["group_arguments"] = json!(null);
+        let error = check(&c, &input).unwrap_err();
+        assert!(error.contains("group_arguments") && !error.contains("urp"));
+    }
+}
+
+#[test]
+fn urgent_records_and_catalog_are_strict() {
+    let c = Catalog::embedded().unwrap();
+    let template = request("oob", "data", "urp", json!("VALUE")).to_string();
+    for raw in [
+        r#"{"position":{"marker":"host","offset":0,"off\u0073et":1}}"#,
+        r#"{"position":{},"position":{"marker":"host","offset":0}}"#,
+        r#"{"position":["host",0]}"#,
+        r#"{"position":1}"#,
+        r#"{"b":null}"#,
+        r#"{"position":{"marker":"host","offset":32768}}"#,
+    ] {
+        let input = template.replace("\"VALUE\"", raw);
+        assert!(c.check(input.as_bytes()).unwrap_err().contains("urp"));
+    }
+    for (original, invalid) in [
+        ("\"unit\": \"bytes\"", "\"unit\": \"bits\""),
+        (
+            "\"catalog\": \"position_catalog\"",
+            "\"catalog\": \"other\"",
+        ),
+        ("\"min\": -32768", "\"min\": -32767"),
+        ("\"marker\", \"offset\"", "\"marker\", \"marker\""),
+    ] {
+        let bad = BUILTIN.replace(original, invalid);
+        assert_ne!(bad, BUILTIN);
+        assert!(Catalog::load(&bad, CUSTOM).is_err());
+    }
+}
+
+#[test]
 fn exact_position_fields_and_context_matrix() {
     let c = Catalog::embedded().unwrap();
     let mut actual = BTreeSet::new();

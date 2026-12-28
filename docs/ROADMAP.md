@@ -85,6 +85,7 @@ of temporary M3E rules before another hardware experiment.
 | [M3F.6a](M3F.md) (implemented locally; independent technical review complete) | Typed offline validation of 86/86 method-specific parameters in the BNC subset | Check the seven additional pairs, strict structured values and the corrected numeric position for `fakeddisorder.seqovl`. |
 | [M3F.6b](M3F.md) (implemented locally; independent technical review complete) | Seven shared parameter groups for one offline call | 34 documented keys, 31 available in the BNC subset. Verify transport, event, dependencies and method membership. |
 | [M3F.6c](M3F.md) (implemented locally; independent technical review complete) | Eight typed symbolic markers across seven single fields and four lists | Preserve numeric calls and intersect TCP marker contexts across fields, event and explicit payload. |
+| [M3F.6d](M3F.md) (implemented locally; independent technical review complete) | Separate `oob.urp` type alongside the 11 existing `position`/`positions` pairs | Preserve omission and numeric reports; check boundaries and wrapped markers. [Audit](M3F6_PARAMETER_AUDIT.md): 26 methods, 86 own keys, seven groups, 31 of 34 shared fields available. |
 | M3F.7 (proposed) | Library of built-in, user and imported strategies. Rust validates ordered method calls and values. Svelte renders catalog forms, descriptions, call order and technical parameters. | Build from scratch, reopen from a rule and save a separate variant. Meet the [method preview criteria](M3F.md) below. Editing a shared strategy leaves other rules unchanged without consent. |
 | M3F.8 (proposed) | Offline subset import, export preview and synthetic search results linked to the library | Reimport preserves meaning and order. Unknown parts stay visible and block application. Repeated results reuse the same strategy. |
 | M3G | Supervised engine control and independent recovery in isolation | Verify revision, rollback on timeout, process loss and reboot before hardware use. |
@@ -109,6 +110,11 @@ unresolved; `data` requires context verification even with a single candidate.
 Cross-call dependencies and output name conflicts are unchecked. Synthetic
 inventory matches do not verify engine behavior or release compatibility.
 
+**M3F.6d:** R1 closed. A valid `urp` now preserves group diagnostics on malformed
+calls. All 716 CLI checks in `m3f6d_oracle.py` passed (`list`: 1, `show`: 26,
+`check`: 338, `rejected`: 351). M3F Demo and M3E hardware verification remain open.
+
+The agreed [M3F.7 mockup](mockups/Brume-M3F7.html) is a visual reference.
 M3F.7–8 remain local proposals; work has not started. The M3F.7 builder must
 support symbolic markers alongside numeric positions, both individually and in
 lists, and explain why unknown markers are rejected. Keep `service_id` and
@@ -116,6 +122,30 @@ lists, and explain why unknown markers are rejected. Keep `service_id` and
 must record the tested revision and dependencies automatically, without manual
 hash entry. Revalidate after file replacement or group reordering. M3F.6 embeds
 JSON method descriptions. Strategy library format and persistent storage remain open.
+
+**M3F.7b storage (proposed; separate owner decision required).** Keep the router
+autonomous per [architecture §7](ARCHITECTURE.md). A local JSON file was an
+earlier alternative. First prototype SQLite transactions for a single-device
+library and bounded history in WSL. Evaluate ARM64 musl support, binary size,
+memory, write frequency, file limits and recovery after interruption or disk
+exhaustion. No installation on Brume. Bound raw events in memory; retain trial
+summaries and aggregates under age and size caps. Avoid per-packet writes.
+
+Store strategies, immutable revisions, series and individual attempts. Record
+engine and dependency versions, target, rule, distinct `service_id` and
+`component_id`, network, source, path, protocol and time per series. Keep raw
+outcome, observations, control state and exclusion reason per attempt; distinguish
+incomplete, skipped and failed attempts. Reuse [Rust trial criteria](../controller/src/strategies/trials.rs).
+For a selected period show last success and successes divided by comparable
+counted attempts, or “Нет данных” with no denominator. Separate synthetic and
+real observations, TCP and QUIC, OUTPUT and FORWARD, and different versions.
+Show validation separately from trials; avoid a strategy-wide `is_working` flag.
+
+After model selection, study PostgreSQL separately in WSL with the same synthetic
+series or explicit offline import of anonymized records. Practice migrations,
+foreign keys, transactions, idempotent reimport, indexes, window functions and
+`EXPLAIN ANALYZE`. Compare SQL and Rust reports on identical series. The MVP
+must avoid router dependency on a PC, dual writes and background synchronization.
 
 **M3F.7 preview acceptance (plan only):** from a rule, open a strategy and
 understand each step, distinguish resource preparation from sending, and see

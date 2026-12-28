@@ -3,7 +3,7 @@ mod check;
 mod groups;
 mod positions;
 pub use check::{Compatibility, MAX_INPUT, Report};
-pub use positions::SymbolicPositions;
+pub use positions::{SymbolicPositions, UrgentBoundary};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -78,6 +78,7 @@ enum Field {
         max: i32,
     },
     TlsMod(Vec<TlsOption>),
+    UrgentPointer(positions::UrgentPointer),
     Position,
     Positions {
         min: usize,
@@ -210,6 +211,9 @@ impl Definition {
             let valid = match &p.field {
                 Field::Choice(v) | Field::Choices(v) => !v.is_empty() && identifiers(v, 32),
                 Field::Range { min, max } => min <= max,
+                Field::UrgentPointer(spec) => {
+                    self.id == "oob" && p.key == "urp" && !p.required && spec.valid()
+                }
                 Field::Cutoff { modes, min, max } => {
                     let mut seen = BTreeSet::new();
                     *min >= 0
