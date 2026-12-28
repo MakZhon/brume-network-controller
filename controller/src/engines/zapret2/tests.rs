@@ -2,6 +2,7 @@ use super::*;
 use serde_json::{Value, json};
 
 mod shared;
+mod symbolic;
 
 // Independent BNC snapshot, 2026-12-27, docs/OPENCODE_M3F6.md section 1.
 // bol-van/zapret2: lua/zapret-antidpi.lua, names cross-checked against

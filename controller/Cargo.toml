@@ -17,7 +17,7 @@ time = { version = "0.3", default-features = false, features = ["parsing", "macr
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio", "query"] }
 include_dir = { version = "0.7", optional = true }
 serde = { version = "1", features = ["derive", "rc"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["raw_value"] }
 thiserror = "2"
 tokio = { version = "1", features = ["macros", "net", "rt", "signal", "sync", "time", "process", "io-util"] }
 tracing = "0.1"

@@ -1,7 +1,9 @@
 //! Offline method descriptions. No process, filesystem or network access.
 mod check;
 mod groups;
+mod positions;
 pub use check::{Compatibility, MAX_INPUT, Report};
+pub use positions::SymbolicPositions;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -24,7 +26,7 @@ enum Transport {
     Udp,
 }
 
-#[derive(Deserialize, Serialize, Clone, Copy, PartialEq, Eq)]
+#[derive(Deserialize, Serialize, Clone, Copy, PartialEq, Eq, Debug)]
 #[serde(rename_all = "snake_case")]
 enum Event {
     Syn,
@@ -157,6 +159,7 @@ pub struct Catalog {
     declared_groups: [&'static str; 7],
     group_limit: &'static str,
     group_catalog: groups::GroupCatalog,
+    position_catalog: positions::PositionCatalog,
     methods: Vec<Method>,
 }
 
@@ -335,6 +338,7 @@ impl Catalog {
             declared_groups: GROUPS,
             group_limit: "До 7 объявленных групп и 34 общих ключей. Проверяется подмножество BNC для одного вызова; применение движком не проверяется.",
             group_catalog,
+            position_catalog: positions::PositionCatalog::load(positions::BUILTIN_POSITIONS)?,
             methods,
         })
     }

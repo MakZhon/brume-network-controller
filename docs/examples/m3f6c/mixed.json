@@ -1,0 +1,6 @@
+{
+  "schema": 1, "method": "multisplit", "transport": "tcp", "event": "client_hello",
+  "arguments": [
+    {"key": "pos", "value": [1, {"marker": "host", "offset": 1}]}
+  ]
+}

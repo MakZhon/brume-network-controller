@@ -1,4 +1,5 @@
 use super::*;
+use serde_json::value::RawValue;
 
 pub const MAX_INPUT: usize = 16 * 1024;
 
@@ -30,7 +31,6 @@ pub(super) enum Value {
     Flag(bool),
     Number(i32),
     Text(String),
-    Positions(Vec<i32>),
     Choices(Vec<String>),
     Cutoff(Cutoff),
     TlsMod(Vec<TlsOperation>),
@@ -38,9 +38,11 @@ pub(super) enum Value {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Argument {
+struct Argument<'a> {
     key: String,
-    value: Value,
+    // Select the decoder only after looking up the field in the catalog.
+    #[serde(borrow)]
+    value: &'a RawValue,
 }
 
 #[derive(Deserialize)]
@@ -56,12 +58,13 @@ struct Inventory {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Call {
+struct Call<'a> {
     schema: u8,
     method: String,
     transport: Transport,
     event: Event,
-    arguments: Vec<Argument>,
+    #[serde(borrow)]
+    arguments: Vec<Argument<'a>>,
     #[serde(default)]
     group_arguments: Vec<groups::GroupInput>,
     inventory: Option<Inventory>,
@@ -80,6 +83,8 @@ pub struct Report {
     pub valid: bool,
     pub checked: Vec<String>,
     pub checked_groups: BTreeMap<String, Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub symbolic_positions: Option<SymbolicPositions>,
     pub declared_groups_only: Vec<String>,
     pub release: Option<String>,
     pub compatibility: Compatibility,
@@ -132,17 +137,13 @@ impl Field {
             // An output name is defined by this call. Only inputs are looked up below.
             (Self::Resource | Self::OutputResource, Value::Text(s)) => id(s),
             (Self::Bytes(n), Value::Text(s)) => s.len() == *n && text(s),
-            (Self::Position, Value::Number(n)) => *n != 0,
-            (Self::Positions { min, max }, Value::Positions(v)) => {
-                (*min..=*max).contains(&v.len()) && !v.contains(&0)
-            }
             _ => false,
         }
     }
 }
 
 impl Inventory {
-    fn compare(&self, method: &Definition, resources: BTreeSet<&String>) -> Result<Compatibility> {
+    fn compare(&self, method: &Definition, resources: BTreeSet<String>) -> Result<Compatibility> {
         if self.release.as_deref().is_some_and(|s| !id(s))
             || self.libraries.as_ref().is_some_and(|v| !identifiers(v, 64))
             || self
@@ -175,7 +176,7 @@ impl Inventory {
             missing.push(format!("function:{}", method.function));
         }
         for name in resources {
-            if !available.contains(name) {
+            if !available.contains(&name) {
                 missing.push(format!("resource:{name}"));
             }
         }
@@ -226,23 +227,22 @@ impl Catalog {
         {
             return Err("incompatible transport or event".into());
         }
+        let checked_groups = self.group_catalog.check(
+            m,
+            call.transport,
+            call.event,
+            &call.group_arguments,
+            &shape["group_arguments"],
+        )?;
+        let payload = call
+            .group_arguments
+            .iter()
+            .find_map(groups::GroupInput::payload);
+        let mut symbolic = SymbolicPositions::new(call.event, payload);
         let mut checked = BTreeSet::new();
+        let mut numbers = BTreeMap::new();
         let mut resources = BTreeSet::new();
         for (index, arg) in call.arguments.iter().enumerate() {
-            // Untagged arrays of primitives retain their original meaning. Only
-            // structured values need the extra named-record check.
-            let raw = &shape["arguments"][index]["value"];
-            match &arg.value {
-                Value::Cutoff(_) if !raw.is_object() => return Err("expected cutoff object".into()),
-                Value::TlsMod(_)
-                    if raw
-                        .as_array()
-                        .is_none_or(|a| a.iter().any(|v| !v.is_object())) =>
-                {
-                    return Err("expected TLS operation objects".into());
-                }
-                _ => {}
-            }
             let p = m
                 .parameters
                 .iter()
@@ -254,11 +254,35 @@ impl Catalog {
             if let Field::Unsupported(reason) = &p.field {
                 return Err(format!("{}: {reason}", p.key));
             }
-            if !p.field.accepts(&arg.value) {
+            if matches!(p.field, Field::Position | Field::Positions { .. }) {
+                symbolic.check_field(&self.position_catalog, call.transport, p, arg.value)?;
+                continue;
+            }
+            let value: Value = serde_json::from_str(arg.value.get())
+                .map_err(|_| format!("invalid type or value: {}", p.key))?;
+            let raw = &shape["arguments"][index]["value"];
+            match &value {
+                Value::Cutoff(_) if !raw.is_object() => return Err("expected cutoff object".into()),
+                Value::TlsMod(_)
+                    if raw
+                        .as_array()
+                        .is_none_or(|a| a.iter().any(|v| !v.is_object())) =>
+                {
+                    return Err("expected TLS operation objects".into());
+                }
+                _ => {}
+            }
+            if !p.field.accepts(&value) {
                 return Err(format!("invalid type or value: {}", p.key));
             }
-            if let (Field::Resource, Value::Text(name)) = (&p.field, &arg.value) {
-                resources.insert(name);
+            match (&p.field, value) {
+                (Field::Resource, Value::Text(name)) => {
+                    resources.insert(name);
+                }
+                (_, Value::Number(n)) => {
+                    numbers.insert(&p.key, n);
+                }
+                _ => {}
             }
         }
         for p in &m.parameters {
@@ -266,26 +290,13 @@ impl Catalog {
                 return Err(format!("required: {}", p.key));
             }
         }
-        let number = |key: &str| {
-            call.arguments.iter().find_map(|a| match a.value {
-                Value::Number(n) if a.key == key => Some(n),
-                _ => None,
-            })
-        };
         for pair in &m.ordered {
-            if let (Some(lo), Some(hi)) = (number(&pair.lower), number(&pair.upper))
+            if let (Some(lo), Some(hi)) = (numbers.get(&pair.lower), numbers.get(&pair.upper))
                 && lo > hi
             {
                 return Err(format!("{} exceeds {}", pair.lower, pair.upper));
             }
         }
-        let checked_groups = self.group_catalog.check(
-            m,
-            call.transport,
-            call.event,
-            &call.group_arguments,
-            &shape["group_arguments"],
-        )?;
         let compatibility = match &call.inventory {
             Some(i) => i.compare(m, resources)?,
             None => Compatibility::Unknown,
@@ -300,6 +311,7 @@ impl Catalog {
                 .cloned()
                 .collect(),
             checked_groups,
+            symbolic_positions: symbolic.finish(),
             release: call.inventory.and_then(|i| i.release),
             compatibility,
             tested: false,

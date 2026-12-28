@@ -1,0 +1,50 @@
+{
+  "schema": 1,
+  "revision": "positions-2026-12-28.1",
+  "unit": "bytes",
+  "numeric": {"min": -2147483648, "max": 2147483647, "zero_allowed": false},
+  "offset": {"min": -32768, "max": 32767},
+  "symbolic_transport": "tcp",
+  "markers": [
+    {
+      "id": "host", "name": "Начало имени",
+      "description": "Первый байт имени в HTTP Host или TLS SNI, если имя присутствует.",
+      "contexts": ["http_request", "client_hello"]
+    },
+    {
+      "id": "endhost", "name": "Конец имени",
+      "description": "Граница сразу после имени в HTTP Host или TLS SNI.",
+      "contexts": ["http_request", "client_hello"]
+    },
+    {
+      "id": "sld", "name": "Начало второй метки справа",
+      "description": "Начало второй справа метки имени, без учёта базы публичных суффиксов.",
+      "contexts": ["http_request", "client_hello"]
+    },
+    {
+      "id": "midsld", "name": "Середина второй метки справа",
+      "description": "Середина второй справа метки имени по правилу движка.",
+      "contexts": ["http_request", "client_hello"]
+    },
+    {
+      "id": "endsld", "name": "Конец второй метки справа",
+      "description": "Граница сразу после второй справа метки имени.",
+      "contexts": ["http_request", "client_hello"]
+    },
+    {
+      "id": "method", "name": "Начало HTTP-метода",
+      "description": "Начало имени метода в строке HTTP-запроса.",
+      "contexts": ["http_request"]
+    },
+    {
+      "id": "extlen", "name": "Длина расширений TLS",
+      "description": "Поле длины блока расширений в TLS ClientHello.",
+      "contexts": ["client_hello"]
+    },
+    {
+      "id": "sniext", "name": "Данные расширения SNI",
+      "description": "Начало данных расширения SNI в TLS ClientHello. Начало самого имени обозначается маркером host.",
+      "contexts": ["client_hello"]
+    }
+  ]
+}

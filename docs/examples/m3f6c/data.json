@@ -1,0 +1,16 @@
+{
+  "schema": 1, "method": "multidisorder", "transport": "tcp", "event": "data",
+  "arguments": [
+    {"key": "seqovl", "value": {"marker": "host", "offset": 0}},
+    {"key": "pos", "value": [{"marker": "endhost", "offset": -1}, 2]},
+    {"key": "blob", "value": "sample"}
+  ],
+  "group_arguments": [
+    {"group": "payload", "arguments": [{"key": "payload", "value": ["http_req"]}]}
+  ],
+  "inventory": {
+    "release": "fixture", "complete": true, "resources": ["sample"],
+    "libraries": ["zapret-lib.lua", "zapret-antidpi.lua"],
+    "loaded_functions": ["multidisorder"]
+  }
+}

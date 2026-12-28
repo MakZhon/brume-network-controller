@@ -339,6 +339,19 @@ pub(super) struct GroupInput {
     arguments: Vec<Entry>,
 }
 
+impl GroupInput {
+    // Only consulted after the group and its choices have passed validation.
+    pub(super) fn payload(&self) -> Option<&[String]> {
+        if self.group != "payload" {
+            return None;
+        }
+        self.arguments.iter().find_map(|arg| match &arg.value {
+            SharedValue::Basic(Value::Choices(v)) if arg.key == "payload" => Some(v.as_slice()),
+            _ => None,
+        })
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Entry {

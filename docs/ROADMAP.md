@@ -84,8 +84,8 @@ of temporary M3E rules before another hardware experiment.
 | [M3F.6](M3F.md) (implemented locally) | Embedded zapret2 catalog, typed call validation and synthetic inventory checks | Independent fixture covers 26 functions, 86 method-specific keys and declared groups. Reject unknown methods and unsupported inputs. Name missing dependencies; incomplete evidence stays unknown. |
 | [M3F.6a](M3F.md) (implemented locally; independent technical review complete) | Typed offline validation of 86/86 method-specific parameters in the BNC subset | Check the seven additional pairs, strict structured values and the corrected numeric position for `fakeddisorder.seqovl`. |
 | [M3F.6b](M3F.md) (implemented locally; independent technical review complete) | Seven shared parameter groups for one offline call | 34 documented keys, 31 available in the BNC subset. Verify transport, event, dependencies and method membership. |
-| M3F.6c (planned) | Symbolic positions | Validate individual markers and list elements. |
-| M3F.7 (proposed) | Library of built-in, user and imported strategies. Rust validates ordered method calls and values. Svelte renders catalog forms, descriptions, call order and technical parameters. | Build from scratch, reopen from a rule and save a separate variant. Editing a shared strategy leaves other rules unchanged without consent. |
+| [M3F.6c](M3F.md) (implemented locally; independent technical review complete) | Eight typed symbolic markers across seven single fields and four lists | Preserve numeric calls and intersect TCP marker contexts across fields, event and explicit payload. |
+| M3F.7 (proposed) | Library of built-in, user and imported strategies. Rust validates ordered method calls and values. Svelte renders catalog forms, descriptions, call order and technical parameters. | Build from scratch, reopen from a rule and save a separate variant. Meet the [method preview criteria](M3F.md) below. Editing a shared strategy leaves other rules unchanged without consent. |
 | M3F.8 (proposed) | Offline subset import, export preview and synthetic search results linked to the library | Reimport preserves meaning and order. Unknown parts stay visible and block application. Repeated results reuse the same strategy. |
 | M3G | Supervised engine control and independent recovery in isolation | Verify revision, rollback on timeout, process loss and reboot before hardware use. |
 | M3H | Persistent installation and opt-in migration | Validate startup, LAN canary, removal and recovery. Keep external rules under owner control. |
@@ -100,7 +100,12 @@ revision `bnc-2026-12-27.2` (79 of 86 method-specific parameters).
 All 1,276 CLI checks and the field description checks passed. The 182 method/group
 combinations covered 96 declared links and 86 rejected combinations.
 Owner UI acceptance (M3F Demo) and M3E hardware validation remain open.
-Validation covers one call. Symbolic positions remain unsupported.
+
+**M3F.6c:** independent technical review complete with no findings.
+All 3,526 CLI checks in `m3f6c_oracle.py` passed (`list`: 1, `show`: 26,
+`check`: 2,479, `rejected`: 1,020).
+`positions-2026-12-28.1` validates one call. Physical byte positions remain
+unresolved; `data` requires context verification even with a single candidate.
 Cross-call dependencies and output name conflicts are unchecked. Synthetic
 inventory matches do not verify engine behavior or release compatibility.
 
@@ -111,6 +116,14 @@ lists, and explain why unknown markers are rejected. Keep `service_id` and
 must record the tested revision and dependencies automatically, without manual
 hash entry. Revalidate after file replacement or group reordering. M3F.6 embeds
 JSON method descriptions. Strategy library format and persistent storage remain open.
+
+**M3F.7 preview acceptance (plan only):** from a rule, open a strategy and
+understand each step, distinguish resource preparation from sending, and see
+labels and diagrams change with edits. Provide the same explanation on method
+cards for all 26 methods. Reuse views for boundaries and ranges, extra messages,
+resource cloning, HTTP changes, TCP windows and sample lengths; text is sufficient
+where appropriate. Show ordered inputs and results, identify missing information,
+label samples as synthetic and avoid invented resource contents or delivery claims.
 
 **YouTube Video TCP — proposed workflow.** Until engine control, only local
 draft and library actions with synthetic results are available in this workflow.
