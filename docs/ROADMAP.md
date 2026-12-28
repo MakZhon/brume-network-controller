@@ -83,7 +83,7 @@ of temporary M3E rules before another hardware experiment.
 | M3F.5 | [Isolation matrix](examples/m3f5/matrix.json), authenticated loopback, CLI and Chromium | Only Video TCP changes group across ten queries. Check import, assignment, undo and reset. |
 | [M3F.6](M3F.md) (implemented locally) | Embedded zapret2 catalog, typed call validation and synthetic inventory checks | Independent fixture covers 26 functions, 86 method-specific keys and declared groups. Reject unknown methods and unsupported inputs. Name missing dependencies; incomplete evidence stays unknown. |
 | [M3F.6a](M3F.md) (implemented locally; independent technical review complete) | Typed offline validation of 86/86 method-specific parameters in the BNC subset | Check the seven additional pairs, strict structured values and the corrected numeric position for `fakeddisorder.seqovl`. |
-| M3F.6b (planned) | Internal fields of shared parameter groups | Verify individual fields and applicability before enabling input. |
+| [M3F.6b](M3F.md) (implemented locally; independent technical review complete) | Seven shared parameter groups for one offline call | 34 documented keys, 31 available in the BNC subset. Verify transport, event, dependencies and method membership. |
 | M3F.6c (planned) | Symbolic positions | Validate individual markers and list elements. |
 | M3F.7 (proposed) | Library of built-in, user and imported strategies. Rust validates ordered method calls and values. Svelte renders catalog forms, descriptions, call order and technical parameters. | Build from scratch, reopen from a rule and save a separate variant. Editing a shared strategy leaves other rules unchanged without consent. |
 | M3F.8 (proposed) | Offline subset import, export preview and synthetic search results linked to the library | Reimport preserves meaning and order. Unknown parts stay visible and block application. Repeated results reuse the same strategy. |
@@ -95,8 +95,12 @@ revision `bnc-2026-12-27.2` (79 of 86 method-specific parameters).
 
 **M3F.6a:** independent technical review complete with no findings for revision
 `bnc-2026-12-28.1`. All 1,899 CLI checks passed (194 accepted, 1,705 rejected).
-Owner UI acceptance and M3E hardware validation remain open. Validation covers
-one call. Shared group fields and symbolic positions remain unsupported.
+
+**M3F.6b:** independent technical review complete. R1 closed in `groups-2026-12-28.2`.
+All 1,276 CLI checks and the field description checks passed. The 182 method/group
+combinations covered 96 declared links and 86 rejected combinations.
+Owner UI acceptance (M3F Demo) and M3E hardware validation remain open.
+Validation covers one call. Symbolic positions remain unsupported.
 Cross-call dependencies and output name conflicts are unchecked. Synthetic
 inventory matches do not verify engine behavior or release compatibility.
 

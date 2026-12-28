@@ -4,14 +4,14 @@ pub const MAX_INPUT: usize = 16 * 1024;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Cutoff {
+pub(super) struct Cutoff {
     mode: String,
     value: i32,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct TlsOperation {
+pub(super) struct TlsOperation {
     kind: String,
     #[serde(default, deserialize_with = "present_hostname")]
     hostname: Option<String>,
@@ -26,7 +26,7 @@ fn present_hostname<'de, D: serde::Deserializer<'de>>(
 
 #[derive(Deserialize)]
 #[serde(untagged)]
-enum Value {
+pub(super) enum Value {
     Flag(bool),
     Number(i32),
     Text(String),
@@ -62,6 +62,8 @@ struct Call {
     transport: Transport,
     event: Event,
     arguments: Vec<Argument>,
+    #[serde(default)]
+    group_arguments: Vec<groups::GroupInput>,
     inventory: Option<Inventory>,
 }
 
@@ -77,6 +79,7 @@ pub enum Compatibility {
 pub struct Report {
     pub valid: bool,
     pub checked: Vec<String>,
+    pub checked_groups: BTreeMap<String, Vec<String>>,
     pub declared_groups_only: Vec<String>,
     pub release: Option<String>,
     pub compatibility: Compatibility,
@@ -98,7 +101,7 @@ fn hostname(s: &str) -> bool {
 }
 
 impl Field {
-    fn accepts(&self, value: &Value) -> bool {
+    pub(super) fn accepts(&self, value: &Value) -> bool {
         match (self, value) {
             (Self::Flag, Value::Flag(true | false)) | (Self::Integer, Value::Number(_)) => true,
             (Self::Range { min, max }, Value::Number(n)) => (min..=max).contains(&n),
@@ -204,7 +207,8 @@ impl Catalog {
         {
             return Err("invalid call shape or too many arguments".into());
         }
-        let call: Call = serde_json::from_slice(bytes).map_err(|_| "invalid call JSON or shape")?;
+        let call: Call =
+            serde_json::from_slice(bytes).map_err(|_| self.group_catalog.shape_error(&shape))?;
         if call.schema != SCHEMA {
             return Err("unsupported schema".into());
         }
@@ -275,6 +279,13 @@ impl Catalog {
                 return Err(format!("{} exceeds {}", pair.lower, pair.upper));
             }
         }
+        let checked_groups = self.group_catalog.check(
+            m,
+            call.transport,
+            call.event,
+            &call.group_arguments,
+            &shape["group_arguments"],
+        )?;
         let compatibility = match &call.inventory {
             Some(i) => i.compare(m, resources)?,
             None => Compatibility::Unknown,
@@ -282,7 +293,13 @@ impl Catalog {
         Ok(Report {
             valid: true,
             checked: checked.into_iter().collect(),
-            declared_groups_only: m.groups.clone(),
+            declared_groups_only: m
+                .groups
+                .iter()
+                .filter(|g| !checked_groups.contains_key(*g))
+                .cloned()
+                .collect(),
+            checked_groups,
             release: call.inventory.and_then(|i| i.release),
             compatibility,
             tested: false,

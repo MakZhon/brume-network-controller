@@ -1,8 +1,9 @@
 //! Offline method descriptions. No process, filesystem or network access.
 mod check;
+mod groups;
 pub use check::{Compatibility, MAX_INPUT, Report};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 const BUILTIN: &str = include_str!("catalog/builtin/methods.json");
 const CUSTOM: &str = include_str!("catalog/custom/methods.json");
@@ -155,6 +156,7 @@ pub struct Catalog {
     custom_revision: String,
     declared_groups: [&'static str; 7],
     group_limit: &'static str,
+    group_catalog: groups::GroupCatalog,
     methods: Vec<Method>,
 }
 
@@ -307,6 +309,7 @@ impl Catalog {
         }
         let builtin = parse(builtin)?;
         let custom = parse(custom)?;
+        let group_catalog = groups::GroupCatalog::load(groups::BUILTIN_GROUPS)?;
         let mut methods = Vec::new();
         let mut ids = BTreeSet::new();
         let mut functions = BTreeSet::new();
@@ -316,6 +319,7 @@ impl Catalog {
         ] {
             for definition in bundle {
                 definition.validate()?;
+                group_catalog.check_collisions(&definition)?;
                 if !ids.insert(definition.id.clone())
                     || !functions.insert(definition.function.clone())
                 {
@@ -329,7 +333,8 @@ impl Catalog {
             builtin_revision: builtin.revision,
             custom_revision: custom.revision,
             declared_groups: GROUPS,
-            group_limit: "Известны только названия групп. Состав полей зависит от поставки; ввод отключён.",
+            group_limit: "До 7 объявленных групп и 34 общих ключей. Проверяется подмножество BNC для одного вызова; применение движком не проверяется.",
+            group_catalog,
             methods,
         })
     }

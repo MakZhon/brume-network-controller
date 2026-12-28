@@ -1,0 +1,7 @@
+{
+  "schema": 1, "method": "drop", "transport": "tcp", "event": "http_request",
+  "arguments": [],
+  "group_arguments": [
+    {"group": "payload", "arguments": [{"key": "payload", "value": ["dht"]}]}
+  ]
+}

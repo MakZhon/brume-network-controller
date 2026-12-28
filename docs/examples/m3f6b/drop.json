@@ -1,0 +1,8 @@
+{
+  "schema": 1, "method": "drop", "transport": "tcp", "event": "http_request",
+  "arguments": [],
+  "group_arguments": [
+    {"group": "direction", "arguments": [{"key": "dir", "value": "out"}]},
+    {"group": "payload", "arguments": [{"key": "payload", "value": ["http_req"]}]}
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "schema": 1, "method": "fake", "transport": "udp", "event": "dht",
+  "arguments": [{"key": "blob", "value": "sample"}],
+  "group_arguments": [
+    {"group": "payload", "arguments": [{"key": "payload", "value": ["dht"]}]},
+    {"group": "ipfrag", "arguments": [
+      {"key": "ipfrag", "value": "ipfrag2"},
+      {"key": "ipfrag_pos_udp", "value": 16}
+    ]}
+  ]
+}

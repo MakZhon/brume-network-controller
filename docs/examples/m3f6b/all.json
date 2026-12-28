@@ -1,0 +1,30 @@
+{
+  "schema": 1, "method": "fake", "transport": "tcp", "event": "data",
+  "arguments": [{"key": "blob", "value": "sample"}],
+  "group_arguments": [
+    {"group": "direction", "arguments": [{"key": "dir", "value": "any"}]},
+    {"group": "payload", "arguments": [{"key": "payload", "value": ["tls_client_hello"]}]},
+    {"group": "fooling", "arguments": [
+      {"key": "tcp_md5", "value": false},
+      {"key": "ip_autottl", "value": {"delta": 0, "min": 1, "max": 255}}
+    ]},
+    {"group": "ip_id", "arguments": [
+      {"key": "ip_id_conn", "value": true},
+      {"key": "ip_id", "value": "seq"}
+    ]},
+    {"group": "rawsend", "arguments": [
+      {"key": "repeats", "value": 1},
+      {"key": "fwmark", "value": 4294967295},
+      {"key": "ifout", "value": "demo0"}
+    ]},
+    {"group": "reconstruct", "arguments": [{"key": "badsum", "value": false}]},
+    {"group": "ipfrag", "arguments": [
+      {"key": "ipfrag_pos_tcp", "value": 8},
+      {"key": "ipfrag", "value": "ipfrag2"}
+    ]}
+  ],
+  "inventory": {
+    "release": "fixture", "complete": true, "resources": ["sample"],
+    "libraries": ["zapret-lib.lua", "zapret-antidpi.lua"], "loaded_functions": ["fake"]
+  }
+}
