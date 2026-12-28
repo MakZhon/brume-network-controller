@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "method": "fake",
+  "transport": "tcp",
+  "event": "data",
+  "arguments": [{"key": "blob", "value": "sample"}],
+  "inventory": {
+    "release": "synthetic-a",
+    "complete": true,
+    "libraries": ["zapret-lib.lua", "zapret-antidpi.lua"],
+    "loaded_functions": ["fake"],
+    "resources": ["sample"]
+  }
+}

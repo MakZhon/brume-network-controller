@@ -1,0 +1,7 @@
+{
+  "schema": 1,
+  "method": "tcpseg",
+  "transport": "tcp",
+  "event": "data",
+  "arguments": [{"key": "pos", "value": [1, 2]}]
+}

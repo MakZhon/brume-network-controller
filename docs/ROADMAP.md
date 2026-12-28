@@ -81,17 +81,25 @@ of temporary M3E rules before another hardware experiment.
 | M3F.3 | One validated plan for matching, trace and zapret2/nfqws2 capability checks | Local `m3f_plan explain`, `project` and `diff`; shared M3A snapshot for both catalogs. Device behavior unverified. |
 | M3F.4 | Svelte draft editor in authenticated `manage-local` on Linux/glibc | Import temporary copies, manage dependencies, explain and compare with Rust, undo or reset. No publication. |
 | M3F.5 | [Isolation matrix](examples/m3f5/matrix.json), authenticated loopback, CLI and Chromium | Only Video TCP changes group across ten queries. Check import, assignment, undo and reset. |
-| M3F.6 (proposed) | Versioned engine method catalog: typed parameters, constraints, engine versions, Lua and resource dependencies | Check function and argument coverage against fixed fixtures. Explain missing dependencies and mark unknown functions unsupported. |
+| [M3F.6](M3F.md) (implemented locally) | Embedded zapret2 catalog, typed call validation and synthetic inventory checks | Independent fixture covers 26 functions, 86 method-specific keys and declared groups. Reject unknown methods and unsupported inputs. Name missing dependencies; incomplete evidence stays unknown. |
 | M3F.7 (proposed) | Library of built-in, user and imported strategies. Rust validates ordered method calls and values. Svelte renders catalog forms, descriptions, call order and technical parameters. | Build from scratch, reopen from a rule and save a separate variant. Editing a shared strategy leaves other rules unchanged without consent. |
 | M3F.8 (proposed) | Offline subset import, export preview and synthetic search results linked to the library | Reimport preserves meaning and order. Unknown parts stay visible and block application. Repeated results reuse the same strategy. |
 | M3G | Supervised engine control and independent recovery in isolation | Verify revision, rollback on timeout, process loss and reboot before hardware use. |
 | M3H | Persistent installation and opt-in migration | Validate startup, LAN canary, removal and recovery. Keep external rules under owner control. |
 
-M3F.6–8 are local proposals only; work has not started. Keep `service_id` and
+**M3F.6:** independent technical review complete; R1–R4 closed in catalog
+revision `bnc-2026-12-27.2`. Validation covers one call and 79 of 86 method-specific
+parameters. Seven parameters and all shared group fields remain unsupported.
+Cross-call dependencies and output name conflicts are unchecked. Synthetic
+inventory matches do not verify engine behavior or release compatibility.
+
+M3F.7–8 remain local proposals; work has not started. The M3F.7 builder must
+support symbolic markers alongside numeric positions, both individually and in
+lists, and explain why unknown markers are rejected. Keep `service_id` and
 `component_id` separate and retain M3A copy/group references. Future assignments
 must record the tested revision and dependencies automatically, without manual
-hash entry. Revalidate after file replacement or group reordering. Catalog format
-and persistent storage remain open.
+hash entry. Revalidate after file replacement or group reordering. M3F.6 embeds
+JSON method descriptions. Strategy library format and persistent storage remain open.
 
 **YouTube Video TCP — proposed workflow.** Until engine control, only local
 draft and library actions with synthetic results are available in this workflow.

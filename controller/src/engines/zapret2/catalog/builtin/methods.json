@@ -1,0 +1,1215 @@
+{
+  "schema": 1,
+  "revision": "bnc-2026-12-27.2",
+  "methods": [
+    {
+      "id": "drop",
+      "function": "drop",
+      "name": "Отбрасывание пакета",
+      "description": "Отбрасывает выбранный пакет TCP или UDP. Направление и содержимое задаются отдельно.",
+      "category": "Пакеты",
+      "libraries": [
+        "zapret-lib.lua",
+        "zapret-antidpi.lua"
+      ],
+      "transports": [
+        "tcp",
+        "udp"
+      ],
+      "events": [],
+      "groups": [
+        "direction",
+        "payload"
+      ],
+      "parameters": []
+    },
+    {
+      "id": "send",
+      "function": "send",
+      "name": "Отправка пакета",
+      "description": "Отправляет копию текущего пакета TCP или UDP с возможной задержкой.",
+      "category": "Пакеты",
+      "libraries": [
+        "zapret-lib.lua",
+        "zapret-antidpi.lua"
+      ],
+      "transports": [
+        "tcp",
+        "udp"
+      ],
+      "events": [],
+      "groups": [
+        "direction",
+        "fooling",
+        "ip_id",
+        "rawsend",
+        "reconstruct",
+        "ipfrag"
+      ],
+      "parameters": [
+        {
+          "key": "delay",
+          "name": "Задержка отправки",
+          "field": {
+            "range": {
+              "min": 0,
+              "max": 2147483647
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "pktmod",
+      "function": "pktmod",
+      "name": "Изменение пакета",
+      "description": "Меняет поля текущего пакета TCP или UDP. Конкретные изменения зависят от общих групп.",
+      "category": "Пакеты",
+      "libraries": [
+        "zapret-lib.lua",
+        "zapret-antidpi.lua"
+      ],
+      "transports": [
+        "tcp",
+        "udp"
+      ],
+      "events": [],
+      "groups": [
+        "direction",
+        "fooling",
+        "ip_id"
+      ],
+      "parameters": []
+    },
+    {
+      "id": "http_domcase",
+      "function": "http_domcase",
+      "name": "Регистр домена",
+      "description": "Меняет регистр букв доменного имени в заголовке Host. Требуется открытый HTTP-запрос.",
+      "category": "HTTP",
+      "libraries": [
+        "zapret-lib.lua",
+        "zapret-antidpi.lua"
+      ],
+      "transports": [
+        "tcp"
+      ],
+      "events": [
+        "http_request"
+      ],
+      "groups": [
+        "direction"
+      ],
+      "parameters": []
+    },
+    {
+      "id": "http_hostcase",
+      "function": "http_hostcase",
+      "name": "Написание Host",
+      "description": "Задаёт четырёхбайтовое написание имени заголовка Host. Требуется открытый HTTP-запрос.",
+      "category": "HTTP",
+      "libraries": [
+        "zapret-lib.lua",
+        "zapret-antidpi.lua"
+      ],
+      "transports": [
+        "tcp"
+      ],
+      "events": [
+        "http_request"
+      ],
+      "groups": [
+        "direction"
+      ],
+      "parameters": [
+        {
+          "key": "spell",
+          "name": "Написание заголовка",
+          "field": {
+            "bytes": 4
+          }
+        }
+      ]
+    },
+    {
+      "id": "http_methodeol",
+      "function": "http_methodeol",
+      "name": "Перенос перед методом",
+      "description": "Добавляет перевод строки перед методом HTTP-запроса. Требуется открытый HTTP-запрос.",
+      "category": "HTTP",
+      "libraries": [
+        "zapret-lib.lua",
+        "zapret-antidpi.lua"
+      ],
+      "transports": [
+        "tcp"
+      ],
+      "events": [
+        "http_request"
+      ],
+      "groups": [
+        "direction"
+      ],
+      "parameters": []
+    },
+    {
+      "id": "http_unixeol",
+      "function": "http_unixeol",
+      "name": "Окончания строк LF",
+      "description": "Заменяет окончания строк CRLF на LF в заголовках запроса. Требуется открытый HTTP-запрос.",
+      "category": "HTTP",
+      "libraries": [
+        "zapret-lib.lua",
+        "zapret-antidpi.lua"
+      ],
+      "transports": [
+        "tcp"
+      ],
+      "events": [
+        "http_request"
+      ],
+      "groups": [
+        "direction"
+      ],
+      "parameters": []
+    },
+    {
+      "id": "synack_split",
+      "function": "synack_split",
+      "name": "Разделение SYN и ACK",
+      "description": "Разделяет обработку флагов в ответе SYN+ACK. Выбор режима ограничен редактором.",
+      "category": "Рукопожатие TCP",
+      "libraries": [
+        "zapret-lib.lua",
+        "zapret-antidpi.lua"
+      ],
+      "transports": [
+        "tcp"
+      ],
+      "events": [
+        "syn_ack"
+      ],
+      "groups": [
+        "rawsend",
+        "reconstruct",
+        "ipfrag"
+      ],
+      "parameters": [
+        {
+          "key": "mode",
+          "name": "Режим разделения",
+          "field": {
+            "choice": [
+              "syn",
+              "synack",
+              "acksyn"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "synack",
+      "function": "synack",
+      "name": "Ответ SYN+ACK",
+      "description": "Формирует ответ SYN+ACK для начального сегмента SYN.",
+      "category": "Рукопожатие TCP",
+      "libraries": [
+        "zapret-lib.lua",
+        "zapret-antidpi.lua"
+      ],
+      "transports": [
+        "tcp"
+      ],
+      "events": [
+        "syn"
+      ],
+      "groups": [
+        "rawsend",
+        "reconstruct",
+        "ipfrag"
+      ],
+      "parameters": []
+    },
+    {
+      "id": "wsize",
+      "function": "wsize",
+      "name": "Окно в ответе",
+      "description": "Изменяет объявленное окно TCP в сегменте SYN+ACK.",
+      "category": "Окно TCP",
+      "libraries": [
+        "zapret-lib.lua",
+        "zapret-antidpi.lua"
+      ],
+      "transports": [
+        "tcp"
+      ],
+      "events": [
+        "syn_ack"
+      ],
+      "groups": [],
+      "parameters": [
+        {
+          "key": "wsize",
+          "name": "Размер окна",
+          "field": {
+            "range": {
+              "min": 0,
+              "max": 65535
+            }
+          }
+        },
+        {
+          "key": "scale",
+          "name": "Масштаб окна",
+          "field": {
+            "range": {
+              "min": 0,
+              "max": 14
+            }
+          }
+        }
+      ],
+      "illustration": "window"
+    },
+    {
+      "id": "wssize",
+      "function": "wssize",
+      "name": "Окно соединения",
+      "description": "Меняет объявленное окно в последовательности сегментов TCP до прекращения обработки.",
+      "category": "Окно TCP",
+      "libraries": [
+        "zapret-lib.lua",
+        "zapret-antidpi.lua"
+      ],
+      "transports": [
+        "tcp"
+      ],
+      "events": [],
+      "groups": [
+        "direction"
+      ],
+      "parameters": [
+        {
+          "key": "wsize",
+          "name": "Размер окна",
+          "field": {
+            "range": {
+              "min": 0,
+              "max": 65535
+            }
+          }
+        },
+        {
+          "key": "scale",
+          "name": "Масштаб окна",
+          "field": {
+            "range": {
+              "min": 0,
+              "max": 14
+            }
+          }
+        },
+        {
+          "key": "forced_cutoff",
+          "name": "Типы сообщений для прекращения обработки",
+          "field": {
+            "choices": [
+              "http_req",
+              "tls_client_hello"
+            ]
+          }
+        }
+      ],
+      "illustration": "window"
+    },
+    {
+      "id": "wssize_fixer",
+      "function": "wssize_fixer",
+      "name": "Коррекция окна",
+      "description": "Корректирует окно TCP при завершении временного изменения размера. Условие завершения требует отдельной проверки.",
+      "category": "Окно TCP",
+      "libraries": [
+        "zapret-lib.lua",
+        "zapret-antidpi.lua"
+      ],
+      "transports": [
+        "tcp"
+      ],
+      "events": [],
+      "groups": [
+        "direction"
+      ],
+      "parameters": [
+        {
+          "key": "wsize",
+          "name": "Размер окна",
+          "field": {
+            "range": {
+              "min": 0,
+              "max": 65535
+            }
+          }
+        },
+        {
+          "key": "scale",
+          "name": "Масштаб окна",
+          "field": {
+            "range": {
+              "min": 0,
+              "max": 14
+            }
+          }
+        },
+        {
+          "key": "forced_cutoff",
+          "name": "Типы сообщений для прекращения обработки",
+          "field": {
+            "choices": [
+              "http_req",
+              "tls_client_hello"
+            ]
+          }
+        },
+        {
+          "key": "cutoff",
+          "name": "Условие прекращения",
+          "field": {
+            "unsupported": "Синтаксис условия не подтверждён для поставки."
+          }
+        }
+      ],
+      "illustration": "window"
+    },
+    {
+      "id": "tls_client_hello_clone",
+      "function": "tls_client_hello_clone",
+      "name": "Копия ClientHello",
+      "description": "Создаёт копию сообщения TLS ClientHello с изменениями расширения SNI. Каталог рассматривает только TLS поверх TCP.",
+      "category": "TLS",
+      "libraries": [
+        "zapret-lib.lua",
+        "zapret-antidpi.lua"
+      ],
+      "transports": [
+        "tcp"
+      ],
+      "events": [
+        "client_hello"
+      ],
+      "groups": [
+        "direction"
+      ],
+      "parameters": [
+        {
+          "key": "blob",
+          "name": "Имя выходного ресурса",
+          "field": "output_resource",
+          "required": true
+        },
+        {
+          "key": "fallback",
+          "name": "Резервные данные",
+          "field": {
+            "unsupported": "Формат резервного значения требует сверки с версией."
+          }
+        },
+        {
+          "key": "sni_snt",
+          "name": "Исходный тип имени SNI",
+          "field": {
+            "range": {
+              "min": 0,
+              "max": 255
+            }
+          }
+        },
+        {
+          "key": "sni_snt_new",
+          "name": "Новый тип имени SNI",
+          "field": {
+            "range": {
+              "min": 0,
+              "max": 255
+            }
+          }
+        },
+        {
+          "key": "sni_del_ext",
+          "name": "Удалить расширение SNI",
+          "field": "flag"
+        },
+        {
+          "key": "sni_del",
+          "name": "Удалить имя SNI",
+          "field": "flag"
+        },
+        {
+          "key": "sni_first",
+          "name": "Имя для начала списка SNI",
+          "field": "hostname"
+        },
+        {
+          "key": "sni_last",
+          "name": "Имя для конца списка SNI",
+          "field": "hostname"
+        }
+      ]
+    },
+    {
+      "id": "syndata",
+      "function": "syndata",
+      "name": "Данные в SYN",
+      "description": "Связывает начальный сегмент TCP SYN с данными из ресурса.",
+      "category": "Рукопожатие TCP",
+      "libraries": [
+        "zapret-lib.lua",
+        "zapret-antidpi.lua"
+      ],
+      "transports": [
+        "tcp"
+      ],
+      "events": [
+        "syn"
+      ],
+      "groups": [
+        "rawsend",
+        "reconstruct",
+        "ipfrag",
+        "fooling"
+      ],
+      "parameters": [
+        {
+          "key": "blob",
+          "name": "Ресурс с данными",
+          "field": "resource"
+        },
+        {
+          "key": "tls_mod",
+          "name": "Изменения TLS",
+          "field": {
+            "unsupported": "Составной синтаксис изменений TLS не входит в схему 1."
+          }
+        }
+      ]
+    },
+    {
+      "id": "rst",
+      "function": "rst",
+      "name": "Сброс соединения",
+      "description": "Формирует сегмент сброса TCP с возможным флагом ACK.",
+      "category": "Пакеты",
+      "libraries": [
+        "zapret-lib.lua",
+        "zapret-antidpi.lua"
+      ],
+      "transports": [
+        "tcp"
+      ],
+      "events": [],
+      "groups": [
+        "direction",
+        "payload",
+        "fooling",
+        "ip_id",
+        "rawsend",
+        "reconstruct",
+        "ipfrag"
+      ],
+      "parameters": [
+        {
+          "key": "rstack",
+          "name": "Добавить ACK",
+          "field": "flag"
+        }
+      ]
+    },
+    {
+      "id": "fake",
+      "function": "fake",
+      "name": "Имитация данных",
+      "description": "Формирует имитацию полезной нагрузки TCP или UDP по ссылке на ресурс.",
+      "category": "Пакеты",
+      "libraries": [
+        "zapret-lib.lua",
+        "zapret-antidpi.lua"
+      ],
+      "transports": [
+        "tcp",
+        "udp"
+      ],
+      "events": [],
+      "groups": [
+        "direction",
+        "payload",
+        "fooling",
+        "ip_id",
+        "rawsend",
+        "reconstruct",
+        "ipfrag"
+      ],
+      "parameters": [
+        {
+          "key": "blob",
+          "name": "Ресурс с данными",
+          "field": "resource",
+          "required": true
+        },
+        {
+          "key": "optional",
+          "name": "Допустить отсутствие данных",
+          "field": "flag"
+        },
+        {
+          "key": "tls_mod",
+          "name": "Изменения TLS",
+          "field": {
+            "unsupported": "Составной синтаксис изменений TLS не входит в схему 1."
+          }
+        }
+      ]
+    },
+    {
+      "id": "multisplit",
+      "function": "multisplit",
+      "name": "Разделение в нескольких точках",
+      "description": "Делит данные TCP на части с сохранением порядка. Перекрытие задано числом байтов.",
+      "category": "Сегментация TCP",
+      "libraries": [
+        "zapret-lib.lua",
+        "zapret-antidpi.lua"
+      ],
+      "transports": [
+        "tcp"
+      ],
+      "events": [
+        "data",
+        "http_request",
+        "client_hello"
+      ],
+      "groups": [
+        "direction",
+        "payload",
+        "fooling",
+        "ip_id",
+        "rawsend",
+        "reconstruct",
+        "ipfrag"
+      ],
+      "parameters": [
+        {
+          "key": "pos",
+          "name": "Позиции разделения",
+          "field": {
+            "positions": {
+              "min": 1,
+              "max": 32
+            }
+          }
+        },
+        {
+          "key": "seqovl",
+          "name": "Длина перекрытия",
+          "field": "integer"
+        },
+        {
+          "key": "seqovl_pattern",
+          "name": "Образец перекрытия",
+          "field": "resource"
+        },
+        {
+          "key": "blob",
+          "name": "Ресурс с данными",
+          "field": "resource"
+        },
+        {
+          "key": "optional",
+          "name": "Допустить отсутствие данных",
+          "field": "flag"
+        },
+        {
+          "key": "nodrop",
+          "name": "Сохранить исходный пакет",
+          "field": "flag"
+        }
+      ],
+      "illustration": "segments"
+    },
+    {
+      "id": "multidisorder",
+      "function": "multidisorder",
+      "name": "Перестановка частей",
+      "description": "Разделяет данные TCP и меняет порядок отправки. Перекрытие привязано к позиции.",
+      "category": "Сегментация TCP",
+      "libraries": [
+        "zapret-lib.lua",
+        "zapret-antidpi.lua"
+      ],
+      "transports": [
+        "tcp"
+      ],
+      "events": [
+        "data",
+        "http_request",
+        "client_hello"
+      ],
+      "groups": [
+        "direction",
+        "payload",
+        "fooling",
+        "ip_id",
+        "rawsend",
+        "reconstruct",
+        "ipfrag"
+      ],
+      "parameters": [
+        {
+          "key": "pos",
+          "name": "Позиции разделения",
+          "field": {
+            "positions": {
+              "min": 1,
+              "max": 32
+            }
+          }
+        },
+        {
+          "key": "seqovl",
+          "name": "Позиция перекрытия",
+          "field": "position"
+        },
+        {
+          "key": "seqovl_pattern",
+          "name": "Образец перекрытия",
+          "field": "resource"
+        },
+        {
+          "key": "blob",
+          "name": "Ресурс с данными",
+          "field": "resource"
+        },
+        {
+          "key": "optional",
+          "name": "Допустить отсутствие данных",
+          "field": "flag"
+        },
+        {
+          "key": "nodrop",
+          "name": "Сохранить исходный пакет",
+          "field": "flag"
+        }
+      ],
+      "illustration": "segments"
+    },
+    {
+      "id": "multidisorder_legacy",
+      "function": "multidisorder_legacy",
+      "name": "Прежняя схема перестановки",
+      "description": "Использует прежний алгоритм перестановки частей TCP. Поля blob и nodrop отсутствуют.",
+      "category": "Сегментация TCP",
+      "libraries": [
+        "zapret-lib.lua",
+        "zapret-antidpi.lua"
+      ],
+      "transports": [
+        "tcp"
+      ],
+      "events": [
+        "data",
+        "http_request",
+        "client_hello"
+      ],
+      "groups": [
+        "direction",
+        "payload",
+        "fooling",
+        "ip_id",
+        "rawsend",
+        "reconstruct",
+        "ipfrag"
+      ],
+      "parameters": [
+        {
+          "key": "pos",
+          "name": "Позиции разделения",
+          "field": {
+            "positions": {
+              "min": 1,
+              "max": 32
+            }
+          }
+        },
+        {
+          "key": "seqovl",
+          "name": "Перекрытие прежнего алгоритма",
+          "field": {
+            "unsupported": "Тип перекрытия legacy требует сверки."
+          }
+        },
+        {
+          "key": "seqovl_pattern",
+          "name": "Образец перекрытия",
+          "field": "resource"
+        },
+        {
+          "key": "optional",
+          "name": "Допустить отсутствие данных",
+          "field": "flag"
+        }
+      ],
+      "illustration": "segments"
+    },
+    {
+      "id": "hostfakesplit",
+      "function": "hostfakesplit",
+      "name": "Разделение имени узла",
+      "description": "Разделяет данные вокруг имени узла в HTTP или TLS. Наличие имени внутри пакета не проверяется.",
+      "category": "Сегментация TCP",
+      "libraries": [
+        "zapret-lib.lua",
+        "zapret-antidpi.lua"
+      ],
+      "transports": [
+        "tcp"
+      ],
+      "events": [
+        "http_request",
+        "client_hello"
+      ],
+      "groups": [
+        "direction",
+        "payload",
+        "fooling",
+        "ip_id",
+        "rawsend",
+        "reconstruct"
+      ],
+      "parameters": [
+        {
+          "key": "host",
+          "name": "Подставное имя",
+          "field": {
+            "unsupported": "Правила подстановки имени не описаны схемой 1."
+          }
+        },
+        {
+          "key": "midhost",
+          "name": "Позиция внутри имени",
+          "field": "position"
+        },
+        {
+          "key": "nofake1",
+          "name": "Отключить имитацию №1",
+          "field": "flag"
+        },
+        {
+          "key": "nofake2",
+          "name": "Отключить имитацию №2",
+          "field": "flag"
+        },
+        {
+          "key": "disorder_after",
+          "name": "Позиция перестановки после имени",
+          "field": "position"
+        },
+        {
+          "key": "blob",
+          "name": "Ресурс с данными",
+          "field": "resource"
+        },
+        {
+          "key": "optional",
+          "name": "Допустить отсутствие данных",
+          "field": "flag"
+        },
+        {
+          "key": "nodrop",
+          "name": "Сохранить исходный пакет",
+          "field": "flag"
+        }
+      ],
+      "illustration": "segments"
+    },
+    {
+      "id": "fakedsplit",
+      "function": "fakedsplit",
+      "name": "Разделение с имитацией",
+      "description": "Сочетает разделение данных TCP с имитацией частей в прямом порядке.",
+      "category": "Сегментация TCP",
+      "libraries": [
+        "zapret-lib.lua",
+        "zapret-antidpi.lua"
+      ],
+      "transports": [
+        "tcp"
+      ],
+      "events": [
+        "data",
+        "http_request",
+        "client_hello"
+      ],
+      "groups": [
+        "direction",
+        "payload",
+        "fooling",
+        "ip_id",
+        "rawsend",
+        "reconstruct"
+      ],
+      "parameters": [
+        {
+          "key": "pos",
+          "name": "Позиция разделения",
+          "field": "position"
+        },
+        {
+          "key": "nofake1",
+          "name": "Отключить имитацию №1",
+          "field": "flag"
+        },
+        {
+          "key": "nofake2",
+          "name": "Отключить имитацию №2",
+          "field": "flag"
+        },
+        {
+          "key": "nofake3",
+          "name": "Отключить имитацию №3",
+          "field": "flag"
+        },
+        {
+          "key": "nofake4",
+          "name": "Отключить имитацию №4",
+          "field": "flag"
+        },
+        {
+          "key": "pattern",
+          "name": "Образец имитации",
+          "field": "resource"
+        },
+        {
+          "key": "seqovl",
+          "name": "Длина перекрытия",
+          "field": "integer"
+        },
+        {
+          "key": "seqovl_pattern",
+          "name": "Образец перекрытия",
+          "field": "resource"
+        },
+        {
+          "key": "blob",
+          "name": "Ресурс с данными",
+          "field": "resource"
+        },
+        {
+          "key": "optional",
+          "name": "Допустить отсутствие данных",
+          "field": "flag"
+        },
+        {
+          "key": "nodrop",
+          "name": "Сохранить исходный пакет",
+          "field": "flag"
+        }
+      ],
+      "illustration": "segments"
+    },
+    {
+      "id": "fakeddisorder",
+      "function": "fakeddisorder",
+      "name": "Перестановка с имитацией",
+      "description": "Сочетает изменение порядка частей TCP с имитацией отдельных сегментов.",
+      "category": "Сегментация TCP",
+      "libraries": [
+        "zapret-lib.lua",
+        "zapret-antidpi.lua"
+      ],
+      "transports": [
+        "tcp"
+      ],
+      "events": [
+        "data",
+        "http_request",
+        "client_hello"
+      ],
+      "groups": [
+        "direction",
+        "payload",
+        "fooling",
+        "ip_id",
+        "rawsend",
+        "reconstruct"
+      ],
+      "parameters": [
+        {
+          "key": "pos",
+          "name": "Позиция разделения",
+          "field": "position"
+        },
+        {
+          "key": "nofake1",
+          "name": "Отключить имитацию №1",
+          "field": "flag"
+        },
+        {
+          "key": "nofake2",
+          "name": "Отключить имитацию №2",
+          "field": "flag"
+        },
+        {
+          "key": "nofake3",
+          "name": "Отключить имитацию №3",
+          "field": "flag"
+        },
+        {
+          "key": "nofake4",
+          "name": "Отключить имитацию №4",
+          "field": "flag"
+        },
+        {
+          "key": "pattern",
+          "name": "Образец имитации",
+          "field": "resource"
+        },
+        {
+          "key": "seqovl",
+          "name": "Длина перекрытия",
+          "field": "integer"
+        },
+        {
+          "key": "seqovl_pattern",
+          "name": "Образец перекрытия",
+          "field": "resource"
+        },
+        {
+          "key": "blob",
+          "name": "Ресурс с данными",
+          "field": "resource"
+        },
+        {
+          "key": "optional",
+          "name": "Допустить отсутствие данных",
+          "field": "flag"
+        },
+        {
+          "key": "nodrop",
+          "name": "Сохранить исходный пакет",
+          "field": "flag"
+        }
+      ],
+      "illustration": "segments"
+    },
+    {
+      "id": "tcpseg",
+      "function": "tcpseg",
+      "name": "Отдельный сегмент",
+      "description": "Выделяет участок данных TCP между двумя заданными позициями.",
+      "category": "Сегментация TCP",
+      "libraries": [
+        "zapret-lib.lua",
+        "zapret-antidpi.lua"
+      ],
+      "transports": [
+        "tcp"
+      ],
+      "events": [
+        "data",
+        "http_request",
+        "client_hello"
+      ],
+      "groups": [
+        "direction",
+        "payload",
+        "fooling",
+        "ip_id",
+        "rawsend",
+        "reconstruct",
+        "ipfrag"
+      ],
+      "parameters": [
+        {
+          "key": "pos",
+          "name": "Границы участка",
+          "field": {
+            "positions": {
+              "min": 2,
+              "max": 2
+            }
+          },
+          "required": true
+        },
+        {
+          "key": "seqovl",
+          "name": "Длина перекрытия",
+          "field": "integer"
+        },
+        {
+          "key": "seqovl_pattern",
+          "name": "Образец перекрытия",
+          "field": "resource"
+        },
+        {
+          "key": "blob",
+          "name": "Ресурс с данными",
+          "field": "resource"
+        },
+        {
+          "key": "optional",
+          "name": "Допустить отсутствие данных",
+          "field": "flag"
+        }
+      ],
+      "illustration": "segments"
+    },
+    {
+      "id": "oob",
+      "function": "oob",
+      "name": "Срочные данные TCP",
+      "description": "Описывает срочный байт и указатель срочных данных TCP. Требуется отслеживание соединения с SYN, которое проверка события данных не подтверждает.",
+      "category": "Пакеты",
+      "libraries": [
+        "zapret-lib.lua",
+        "zapret-antidpi.lua"
+      ],
+      "transports": [
+        "tcp"
+      ],
+      "events": [
+        "data"
+      ],
+      "groups": [
+        "rawsend",
+        "reconstruct",
+        "ipfrag",
+        "fooling",
+        "ip_id"
+      ],
+      "parameters": [
+        {
+          "key": "char",
+          "name": "Однобайтовый символ",
+          "field": {
+            "bytes": 1
+          }
+        },
+        {
+          "key": "byte",
+          "name": "Значение байта",
+          "field": {
+            "range": {
+              "min": 0,
+              "max": 255
+            }
+          }
+        },
+        {
+          "key": "urp",
+          "name": "Указатель срочных данных",
+          "field": {
+            "range": {
+              "min": 0,
+              "max": 65535
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "udplen",
+      "function": "udplen",
+      "name": "Размер датаграммы",
+      "description": "Изменяет длину данных UDP с учётом границ и образца заполнения.",
+      "category": "Датаграммы UDP",
+      "libraries": [
+        "zapret-lib.lua",
+        "zapret-antidpi.lua"
+      ],
+      "transports": [
+        "udp"
+      ],
+      "events": [],
+      "groups": [
+        "direction",
+        "payload"
+      ],
+      "parameters": [
+        {
+          "key": "min",
+          "name": "Минимальная длина",
+          "field": {
+            "range": {
+              "min": 0,
+              "max": 65535
+            }
+          }
+        },
+        {
+          "key": "max",
+          "name": "Максимальная длина",
+          "field": {
+            "range": {
+              "min": 0,
+              "max": 65535
+            }
+          }
+        },
+        {
+          "key": "increment",
+          "name": "Изменение длины",
+          "field": "integer"
+        },
+        {
+          "key": "pattern",
+          "name": "Образец заполнения",
+          "field": "resource"
+        },
+        {
+          "key": "pattern_offset",
+          "name": "Смещение в образце",
+          "field": {
+            "range": {
+              "min": 0,
+              "max": 2147483647
+            }
+          }
+        }
+      ],
+      "ordered": [
+        {
+          "lower": "min",
+          "upper": "max"
+        }
+      ]
+    },
+    {
+      "id": "dht_dn",
+      "function": "dht_dn",
+      "name": "Поле dn в DHT",
+      "description": "Изменяет поле dn в сообщении DHT поверх UDP. Структура сообщения не разбирается.",
+      "category": "Датаграммы UDP",
+      "libraries": [
+        "zapret-lib.lua",
+        "zapret-antidpi.lua"
+      ],
+      "transports": [
+        "udp"
+      ],
+      "events": [
+        "dht"
+      ],
+      "groups": [
+        "direction"
+      ],
+      "parameters": [
+        {
+          "key": "dn",
+          "name": "Значение поля dn",
+          "field": {
+            "unsupported": "Формат поля DHT не подтверждён для поставки."
+          }
+        }
+      ]
+    }
+  ]
+}

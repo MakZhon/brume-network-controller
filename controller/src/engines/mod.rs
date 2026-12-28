@@ -1,4 +1,5 @@
 pub(crate) mod profiles;
+pub mod zapret2;
 
 use crate::{
     domain::{

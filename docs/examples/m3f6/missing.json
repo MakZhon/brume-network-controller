@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "method": "drop",
+  "transport": "udp",
+  "event": "data",
+  "arguments": [],
+  "inventory": {
+    "release": "synthetic-b",
+    "complete": true,
+    "libraries": ["zapret-lib.lua", "zapret-antidpi.lua"],
+    "loaded_functions": [],
+    "resources": []
+  }
+}
