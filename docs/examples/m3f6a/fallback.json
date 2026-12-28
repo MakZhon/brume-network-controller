@@ -1,0 +1,12 @@
+{
+  "schema": 1, "method": "tls_client_hello_clone", "transport": "tcp", "event": "client_hello",
+  "arguments": [
+    {"key": "blob", "value": "result"},
+    {"key": "fallback", "value": "backup"}
+  ],
+  "inventory": {
+    "release": "synthetic", "complete": true,
+    "libraries": ["zapret-lib.lua", "zapret-antidpi.lua"],
+    "loaded_functions": ["tls_client_hello_clone"], "resources": []
+  }
+}

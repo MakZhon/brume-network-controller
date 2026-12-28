@@ -1,0 +1,6 @@
+{
+  "schema": 1, "method": "syndata", "transport": "tcp", "event": "syn",
+  "arguments": [
+    {"key": "tls_mod", "value": [{"kind": "rnd"}, {"kind": "sni", "hostname": "demo.test"}]}
+  ]
+}

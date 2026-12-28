@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "revision": "bnc-2026-12-27.2",
+  "revision": "bnc-2026-12-28.1",
   "methods": [
     {
       "id": "drop",
@@ -375,7 +375,17 @@
           "key": "cutoff",
           "name": "Условие прекращения",
           "field": {
-            "unsupported": "Синтаксис условия не подтверждён для поставки."
+            "cutoff": {
+              "modes": [
+                {"mode": "n", "name": "Номер пакета"},
+                {"mode": "d", "name": "Номер пакета с данными"},
+                {"mode": "b", "name": "Число байтов данных"},
+                {"mode": "s", "name": "Относительный номер последовательности TCP"},
+                {"mode": "p", "name": "Позиция в потоке данных"}
+              ],
+              "min": 0,
+              "max": 2147483647
+            }
           }
         }
       ],
@@ -410,9 +420,7 @@
         {
           "key": "fallback",
           "name": "Резервные данные",
-          "field": {
-            "unsupported": "Формат резервного значения требует сверки с версией."
-          }
+          "field": "resource"
         },
         {
           "key": "sni_snt",
@@ -488,7 +496,11 @@
           "key": "tls_mod",
           "name": "Изменения TLS",
           "field": {
-            "unsupported": "Составной синтаксис изменений TLS не входит в схему 1."
+            "tls_mod": [
+              {"kind": "rnd", "requires_hostname": false},
+              {"kind": "rndsni", "requires_hostname": false},
+              {"kind": "sni", "requires_hostname": true}
+            ]
           }
         }
       ]
@@ -564,7 +576,13 @@
           "key": "tls_mod",
           "name": "Изменения TLS",
           "field": {
-            "unsupported": "Составной синтаксис изменений TLS не входит в схему 1."
+            "tls_mod": [
+              {"kind": "rnd", "requires_hostname": false},
+              {"kind": "rndsni", "requires_hostname": false},
+              {"kind": "sni", "requires_hostname": true},
+              {"kind": "dupsid", "requires_hostname": false},
+              {"kind": "padencap", "requires_hostname": false}
+            ]
           }
         }
       ]
@@ -741,10 +759,8 @@
         },
         {
           "key": "seqovl",
-          "name": "Перекрытие прежнего алгоритма",
-          "field": {
-            "unsupported": "Тип перекрытия legacy требует сверки."
-          }
+          "name": "Позиция перекрытия прежнего алгоритма",
+          "field": "position"
         },
         {
           "key": "seqovl_pattern",
@@ -787,10 +803,8 @@
       "parameters": [
         {
           "key": "host",
-          "name": "Подставное имя",
-          "field": {
-            "unsupported": "Правила подстановки имени не описаны схемой 1."
-          }
+          "name": "Шаблон подставного имени (литеральное имя хоста)",
+          "field": "hostname"
         },
         {
           "key": "midhost",
@@ -974,8 +988,8 @@
         },
         {
           "key": "seqovl",
-          "name": "Длина перекрытия",
-          "field": "integer"
+          "name": "Позиция перекрытия",
+          "field": "position"
         },
         {
           "key": "seqovl_pattern",
@@ -1206,7 +1220,7 @@
           "key": "dn",
           "name": "Значение поля dn",
           "field": {
-            "unsupported": "Формат поля DHT не подтверждён для поставки."
+            "range": {"min": 1, "max": 64}
           }
         }
       ]

@@ -3,6 +3,28 @@ use super::*;
 pub const MAX_INPUT: usize = 16 * 1024;
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Cutoff {
+    mode: String,
+    value: i32,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TlsOperation {
+    kind: String,
+    #[serde(default, deserialize_with = "present_hostname")]
+    hostname: Option<String>,
+}
+
+// Only an omitted key may produce None. Explicit null must fail.
+fn present_hostname<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<String>, D::Error> {
+    String::deserialize(d).map(Some)
+}
+
+#[derive(Deserialize)]
 #[serde(untagged)]
 enum Value {
     Flag(bool),
@@ -10,6 +32,8 @@ enum Value {
     Text(String),
     Positions(Vec<i32>),
     Choices(Vec<String>),
+    Cutoff(Cutoff),
+    TlsMod(Vec<TlsOperation>),
 }
 
 #[derive(Deserialize)]
@@ -85,6 +109,23 @@ impl Field {
                     && values.iter().all(|s| options.contains(s))
             }
             (Self::Hostname, Value::Text(s)) => hostname(s),
+            (Self::Cutoff { modes, min, max }, Value::Cutoff(c)) => {
+                modes.iter().any(|m| m.mode == c.mode) && (*min..=*max).contains(&c.value)
+            }
+            (Self::TlsMod(options), Value::TlsMod(ops)) => {
+                let mut seen = BTreeSet::new();
+                !ops.is_empty()
+                    && ops.len() <= options.len()
+                    && ops.iter().all(|op| {
+                        seen.insert(op.kind.as_str())
+                            && options.iter().any(|option| {
+                                option.kind == op.kind
+                                    && option.requires_hostname == op.hostname.is_some()
+                                    && op.hostname.as_deref().is_none_or(hostname)
+                            })
+                    })
+                    && !(seen.contains("rndsni") && seen.contains("sni"))
+            }
             // An output name is defined by this call. Only inputs are looked up below.
             (Self::Resource | Self::OutputResource, Value::Text(s)) => id(s),
             (Self::Bytes(n), Value::Text(s)) => s.len() == *n && text(s),
@@ -183,7 +224,21 @@ impl Catalog {
         }
         let mut checked = BTreeSet::new();
         let mut resources = BTreeSet::new();
-        for arg in &call.arguments {
+        for (index, arg) in call.arguments.iter().enumerate() {
+            // Untagged arrays of primitives retain their original meaning. Only
+            // structured values need the extra named-record check.
+            let raw = &shape["arguments"][index]["value"];
+            match &arg.value {
+                Value::Cutoff(_) if !raw.is_object() => return Err("expected cutoff object".into()),
+                Value::TlsMod(_)
+                    if raw
+                        .as_array()
+                        .is_none_or(|a| a.iter().any(|v| !v.is_object())) =>
+                {
+                    return Err("expected TLS operation objects".into());
+                }
+                _ => {}
+            }
             let p = m
                 .parameters
                 .iter()

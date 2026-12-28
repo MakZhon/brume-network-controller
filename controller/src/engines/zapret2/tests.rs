@@ -163,30 +163,35 @@ fn independent_snapshot_and_contexts() {
 }
 
 #[test]
-fn every_reference_key_is_checked_or_explicitly_rejected() {
+fn every_reference_key_is_checked() {
     let catalog = Catalog::embedded().unwrap();
-    let mut counts = (0, 0);
+    let mut count = 0;
     for &(method, keys, _, event) in REFERENCE {
         for key in keys.split_whitespace() {
             let sample = match (method, key) {
-                (_, "cutoff" | "fallback" | "tls_mod" | "host" | "dn")
-                | ("multidisorder_legacy", "seqovl") => None,
-                (_, "blob" | "pattern" | "seqovl_pattern") => Some(json!("sample")),
-                (_, "spell") => Some(json!("Host")),
-                (_, "char") => Some(json!("A")),
-                (_, "mode") => Some(json!("synack")),
-                (_, "sni_first" | "sni_last") => Some(json!("example.test")),
-                (_, "forced_cutoff") => Some(json!(["http_req"])),
-                (_, "disorder_after") => Some(json!(-1)),
+                ("wssize_fixer", "cutoff") => json!({"mode":"n","value":0}),
+                ("tls_client_hello_clone", "fallback") => json!("backup"),
+                ("syndata", "tls_mod") => json!([{"kind":"sni","hostname":"example.test"}]),
+                ("fake", "tls_mod") => json!([{"kind":"dupsid"}]),
+                ("multidisorder_legacy", "seqovl") => json!(-1),
+                ("hostfakesplit", "host") => json!("example.test"),
+                ("dht_dn", "dn") => json!(64),
+                (_, "blob" | "pattern" | "seqovl_pattern") => json!("sample"),
+                (_, "spell") => json!("Host"),
+                (_, "char") => json!("A"),
+                (_, "mode") => json!("synack"),
+                (_, "sni_first" | "sni_last") => json!("example.test"),
+                (_, "forced_cutoff") => json!(["http_req"]),
+                (_, "disorder_after") => json!(-1),
                 ("tcpseg" | "multisplit" | "multidisorder" | "multidisorder_legacy", "pos") => {
-                    Some(json!([1, 2]))
+                    json!([1, 2])
                 }
                 (
                     _,
                     "delay" | "wsize" | "scale" | "sni_snt" | "sni_snt_new" | "pos" | "seqovl"
                     | "midhost" | "byte" | "urp" | "min" | "max" | "increment" | "pattern_offset",
-                ) => Some(json!(1)),
-                _ => Some(json!(true)),
+                ) => json!(1),
+                _ => json!(true),
             };
             let mut args = vec![];
             match method {
@@ -197,26 +202,285 @@ fn every_reference_key_is_checked_or_explicitly_rejected() {
                 _ => {}
             }
             let index = args.len();
-            let supported = sample.is_some();
-            let value = sample.unwrap_or(json!("unsupported"));
-            args.push(json!({"key":key,"value":value}));
+            args.push(json!({"key":key,"value":sample}));
             let mut request = call(method, event, json!(args));
-            let outcome = check(&catalog, &request);
-            if supported {
-                assert!(
-                    outcome.unwrap().checked.iter().any(|k| k == key),
-                    "{method}.{key}"
-                );
-                counts.0 += 1;
-            } else {
-                assert!(outcome.unwrap_err().starts_with(&format!("{key}:")));
-                counts.1 += 1;
-            }
+            let outcome = check(&catalog, &request).unwrap();
+            assert!(outcome.valid && !outcome.tested);
+            assert!(outcome.checked.iter().any(|k| k == key), "{method}.{key}");
+            count += 1;
             request["arguments"][index]["value"] = json!([1, 0]);
             assert!(check(&catalog, &request).is_err(), "{method}.{key}");
         }
     }
-    assert_eq!(counts, (79, 7));
+    assert_eq!(count, 86);
+}
+
+#[test]
+fn counter_bounds_and_strict_nested_records() {
+    let c = Catalog::embedded().unwrap();
+    let request = call(
+        "wssize_fixer",
+        "data",
+        json!([{"key":"cutoff","value":null}]),
+    )
+    .to_string();
+    for mode in ["n", "d", "b", "s", "p"] {
+        for value in [0, i32::MAX] {
+            let condition = json!({"mode":mode,"value":value});
+            c.check(request.replace("null", &condition.to_string()).as_bytes())
+                .unwrap();
+        }
+    }
+    for bad in [
+        r#"["n",1]"#,
+        r#"{"mode":"n"}"#,
+        r#"{"value":1}"#,
+        r#"{"mode":"a","value":1}"#,
+        r#"{"mode":"x","value":1}"#,
+        r#"{"mode":{"n":null},"value":1}"#,
+        r#"{"mode":"n","value":0,"extra":1}"#,
+        r#"{"mode":"d","mode":"n","value":1}"#,
+        r#"{"mode":"n","value":1,"value":2}"#,
+        r#"["http_req"]"#,
+        r#""n1""#,
+    ] {
+        assert!(
+            c.check(request.replace("null", bad).as_bytes()).is_err(),
+            "{bad}"
+        );
+    }
+    for bad in ["-1", "2147483648", "1.0", "true", "null", r#""0""#] {
+        let condition = format!(r#"{{"mode":"n","value":{bad}}}"#);
+        assert!(
+            c.check(request.replace("null", &condition).as_bytes())
+                .is_err()
+        );
+    }
+}
+
+#[test]
+fn tls_operation_sets_and_shapes() {
+    let c = Catalog::embedded().unwrap();
+    for (method, event) in [("fake", "data"), ("syndata", "syn")] {
+        let request = call(
+            method,
+            event,
+            json!([{"key":"blob","value":"fixture"},{"key":"tls_mod","value":null}]),
+        )
+        .to_string();
+        let valid = |raw: &str| c.check(request.replace("null", raw).as_bytes()).is_ok();
+        assert!(valid(r#"[{"kind":"rnd"},{"kind":"rndsni"}]"#));
+        assert!(valid(r#"[{"hostname":"a.test","kind":"sni"}]"#));
+        for kind in ["dupsid", "padencap"] {
+            assert_eq!(
+                valid(&format!(r#"[{{"kind":"{kind}"}}]"#)),
+                method == "fake"
+            );
+        }
+        for bad in [
+            "[]",
+            "null",
+            r#""rnd""#,
+            r#"["rnd"]"#,
+            r#"{"kind":"rnd"}"#,
+            r#"[["rnd"]]"#,
+            r#"[["sni","a.test"]]"#,
+            r#"[{"kind":{"rnd":null}}]"#,
+            r#"[{"kind":1}]"#,
+            r#"[{"kind":"rnd"},1]"#,
+            r#"[{"kind":"rnd"},"rndsni"]"#,
+            r#"[{}]"#,
+            r#"[{"kind":"rnd","hostname":null}]"#,
+            r#"[{"kind":"rnd","hostname":"a.test"}]"#,
+            r#"[{"kind":"sni"}]"#,
+            r#"[{"kind":"sni","hostname":null}]"#,
+            r#"[{"kind":"sni","hostname":"*.test"}]"#,
+            r#"[{"kind":"sni","hostname":"192.0.2.1"}]"#,
+            r#"[{"kind":"sni","hostname":"a.test","hostname":"b.test"}]"#,
+            r#"[{"kind":"rnd","kind":"rndsni"}]"#,
+            r#"[{"kind":"rnd","extra":1}]"#,
+            r#"[{"kind":"other"}]"#,
+            r#"[{"kind":"rnd"},{"kind":"rnd"}]"#,
+            r#"[{"kind":"rndsni"},{"kind":"sni","hostname":"a.test"}]"#,
+        ] {
+            assert!(!valid(bad), "{method}: {bad}");
+        }
+    }
+    assert!(
+        check(
+            &c,
+            &call(
+                "fake",
+                "data",
+                json!([{"key":"tls_mod","value":[{"kind":"rnd"}]}])
+            )
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn fallback_is_an_input_even_when_output_is_absent() {
+    let c = Catalog::embedded().unwrap();
+    let mut input = call(
+        "tls_client_hello_clone",
+        "client_hello",
+        json!([
+            {"key":"blob","value":"result"},{"key":"fallback","value":"backup"}
+        ]),
+    );
+    let compare = |input: &Value| {
+        let report = check(&c, input).unwrap();
+        assert!(report.valid && !report.tested);
+        report.compatibility
+    };
+    assert_eq!(compare(&input), Compatibility::Unknown);
+    input["inventory"] = json!({"release":"fixture","complete":true,
+        "libraries":["zapret-lib.lua","zapret-antidpi.lua"],"loaded_functions":["tls_client_hello_clone"]});
+    assert_eq!(compare(&input), Compatibility::Unknown);
+    input["inventory"]["resources"] = json!([]);
+    assert_eq!(
+        compare(&input),
+        Compatibility::Missing(vec!["resource:backup".into()])
+    );
+    input["inventory"]["resources"] = json!(["backup"]);
+    assert_eq!(compare(&input), Compatibility::FixtureMatch);
+    for bad in ["", "../backup", "$blob", &"a".repeat(65)] {
+        input["arguments"][1]["value"] = json!(bad);
+        assert!(check(&c, &input).is_err());
+    }
+}
+
+#[test]
+fn literal_host_dn_and_overlap_boundaries() {
+    let c = Catalog::embedded().unwrap();
+    let valid = |method, event, key: &str, value: Value| {
+        check(&c, &call(method, event, json!([{"key":key,"value":value}]))).is_ok()
+    };
+    for name in [
+        "*.test",
+        "$host",
+        "../a",
+        "192.0.2.1",
+        "::1",
+        "я.test",
+        "a.",
+        "-a",
+        "a..b",
+    ] {
+        assert!(!valid("hostfakesplit", "http_request", "host", json!(name)));
+    }
+    for n in [1, 64] {
+        assert!(valid("dht_dn", "dht", "dn", json!(n)));
+    }
+    for bad in [
+        json!(0),
+        json!(65),
+        json!(-1),
+        json!(1.0),
+        json!("1"),
+        json!(true),
+        json!(i32::MAX),
+    ] {
+        assert!(!valid("dht_dn", "dht", "dn", bad));
+    }
+    for m in ["fakeddisorder", "multidisorder", "multidisorder_legacy"] {
+        for n in [i32::MIN, -1, 1, i32::MAX] {
+            assert!(valid(m, "data", "seqovl", json!(n)));
+        }
+        for bad in [
+            json!(0),
+            json!(true),
+            json!("1"),
+            json!(1.5),
+            json!(2147483648_i64),
+            json!(-2147483649_i64),
+        ] {
+            assert!(!valid(m, "data", "seqovl", bad));
+        }
+    }
+    for m in ["fakedsplit", "multisplit"] {
+        assert!(valid(m, "data", "seqovl", json!(0)));
+    }
+}
+
+#[test]
+fn custom_structured_fields_and_unsupported() {
+    let custom = json!({"schema":1,"revision":"test","methods":[{
+        "id":"sample","function":"sample","name":"Пример","category":"Тест",
+        "description":"Метод","libraries":["fixture.lua"],
+        "transports":["tcp"],"events":["data"],"groups":[],
+        "parameters":[
+            {"key":"limit","name":"Порог","field":{"cutoff":{"min":2,"max":4,"modes":[{"mode":"b","name":"Байты"}]}}},
+            {"key":"ops","name":"Операции","field":{"tls_mod":[{"kind":"sni","requires_hostname":true}]}},
+            {"key":"future","name":"Резерв","field":{"unsupported":"Отложено"}}
+        ]
+    }]});
+    let c = Catalog::load(BUILTIN, &custom.to_string()).unwrap();
+    let input = call(
+        "sample",
+        "data",
+        json!([
+            {"key":"limit","value":{"mode":"b","value":3}},
+            {"key":"ops","value":[{"kind":"sni","hostname":"a.test"}]}
+        ]),
+    );
+    assert!(check(&c, &input).is_ok());
+    for (index, value) in [
+        (0, json!({"mode":"n","value":3})),
+        (0, json!({"mode":"b","value":5})),
+        (1, json!([{"kind":"rnd"}])),
+    ] {
+        let mut bad = input.clone();
+        bad["arguments"][index]["value"] = value;
+        assert!(check(&c, &bad).is_err());
+    }
+    assert_eq!(
+        check(
+            &c,
+            &call("sample", "data", json!([{"key":"future","value":1}]))
+        )
+        .unwrap_err(),
+        "future: Отложено"
+    );
+    let raw = custom.to_string();
+    for (from, to) in [
+        (r#""min":2"#, r#""min":-1"#),
+        (r#""max":4"#, r#""max":1"#),
+        (r#""mode":"b""#, r#""mode":"x""#),
+        (r#""mode":"b""#, r#""mode":"n","mode":"b""#),
+        (r#""name":"Байты""#, r#""name":"""#),
+        (r#""kind":"sni""#, r#""kind":"other""#),
+        (r#""kind":"sni""#, r#""kind":"sni","kind":"sni""#),
+        (
+            r#""requires_hostname":true"#,
+            r#""requires_hostname":false"#,
+        ),
+        (
+            r#""requires_hostname":true"#,
+            r#""requires_hostname":true,"extra":1"#,
+        ),
+    ] {
+        let bad = raw.replace(from, to);
+        assert_ne!(bad, raw);
+        assert!(Catalog::load(BUILTIN, &bad).is_err(), "{to}");
+    }
+    for ptr in [
+        "/methods/0/parameters/0/field/cutoff/modes",
+        "/methods/0/parameters/1/field/tls_mod",
+    ] {
+        let item = &custom.pointer(ptr).unwrap()[0];
+        for invalid in [
+            json!([]),
+            json!([item, item]),
+            json!([["sni", true]]),
+            json!([["b", "Байты"]]),
+        ] {
+            let mut bad = custom.clone();
+            *bad.pointer_mut(ptr).unwrap() = invalid;
+            assert!(Catalog::load(BUILTIN, &bad.to_string()).is_err());
+        }
+    }
 }
 
 #[test]

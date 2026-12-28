@@ -44,16 +44,42 @@ enum Illustration {
 }
 
 #[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Counter {
+    mode: String,
+    name: String,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct TlsOption {
+    kind: String,
+    requires_hostname: bool,
+}
+
+#[derive(Deserialize, Serialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 enum Field {
     Flag,
     Integer,
-    Range { min: i32, max: i32 },
+    Range {
+        min: i32,
+        max: i32,
+    },
     Choice(Vec<String>),
     Choices(Vec<String>),
     Hostname,
+    Cutoff {
+        modes: Vec<Counter>,
+        min: i32,
+        max: i32,
+    },
+    TlsMod(Vec<TlsOption>),
     Position,
-    Positions { min: usize, max: usize },
+    Positions {
+        min: usize,
+        max: usize,
+    },
     Resource,
     OutputResource,
     Bytes(usize),
@@ -179,6 +205,28 @@ impl Definition {
             let valid = match &p.field {
                 Field::Choice(v) | Field::Choices(v) => !v.is_empty() && identifiers(v, 32),
                 Field::Range { min, max } => min <= max,
+                Field::Cutoff { modes, min, max } => {
+                    let mut seen = BTreeSet::new();
+                    *min >= 0
+                        && min <= max
+                        && !modes.is_empty()
+                        && modes.iter().all(|m| {
+                            matches!(m.mode.as_str(), "n" | "d" | "b" | "s" | "p")
+                                && text(&m.name)
+                                && seen.insert(&m.mode)
+                        })
+                }
+                Field::TlsMod(options) => {
+                    let mut seen = BTreeSet::new();
+                    !options.is_empty()
+                        && options.iter().all(|op| {
+                            matches!(
+                                op.kind.as_str(),
+                                "rnd" | "rndsni" | "sni" | "dupsid" | "padencap"
+                            ) && op.requires_hostname == (op.kind == "sni")
+                                && seen.insert(&op.kind)
+                        })
+                }
                 Field::Positions { min, max } => *min > 0 && min <= max && *max <= 32,
                 Field::Bytes(n) => (1..=64).contains(n),
                 Field::Unsupported(reason) => text(reason) && !p.required,

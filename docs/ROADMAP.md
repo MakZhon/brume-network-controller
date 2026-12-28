@@ -82,14 +82,21 @@ of temporary M3E rules before another hardware experiment.
 | M3F.4 | Svelte draft editor in authenticated `manage-local` on Linux/glibc | Import temporary copies, manage dependencies, explain and compare with Rust, undo or reset. No publication. |
 | M3F.5 | [Isolation matrix](examples/m3f5/matrix.json), authenticated loopback, CLI and Chromium | Only Video TCP changes group across ten queries. Check import, assignment, undo and reset. |
 | [M3F.6](M3F.md) (implemented locally) | Embedded zapret2 catalog, typed call validation and synthetic inventory checks | Independent fixture covers 26 functions, 86 method-specific keys and declared groups. Reject unknown methods and unsupported inputs. Name missing dependencies; incomplete evidence stays unknown. |
+| [M3F.6a](M3F.md) (implemented locally; independent technical review complete) | Typed offline validation of 86/86 method-specific parameters in the BNC subset | Check the seven additional pairs, strict structured values and the corrected numeric position for `fakeddisorder.seqovl`. |
+| M3F.6b (planned) | Internal fields of shared parameter groups | Verify individual fields and applicability before enabling input. |
+| M3F.6c (planned) | Symbolic positions | Validate individual markers and list elements. |
 | M3F.7 (proposed) | Library of built-in, user and imported strategies. Rust validates ordered method calls and values. Svelte renders catalog forms, descriptions, call order and technical parameters. | Build from scratch, reopen from a rule and save a separate variant. Editing a shared strategy leaves other rules unchanged without consent. |
 | M3F.8 (proposed) | Offline subset import, export preview and synthetic search results linked to the library | Reimport preserves meaning and order. Unknown parts stay visible and block application. Repeated results reuse the same strategy. |
 | M3G | Supervised engine control and independent recovery in isolation | Verify revision, rollback on timeout, process loss and reboot before hardware use. |
 | M3H | Persistent installation and opt-in migration | Validate startup, LAN canary, removal and recovery. Keep external rules under owner control. |
 
 **M3F.6:** independent technical review complete; R1–R4 closed in catalog
-revision `bnc-2026-12-27.2`. Validation covers one call and 79 of 86 method-specific
-parameters. Seven parameters and all shared group fields remain unsupported.
+revision `bnc-2026-12-27.2` (79 of 86 method-specific parameters).
+
+**M3F.6a:** independent technical review complete with no findings for revision
+`bnc-2026-12-28.1`. All 1,899 CLI checks passed (194 accepted, 1,705 rejected).
+Owner UI acceptance and M3E hardware validation remain open. Validation covers
+one call. Shared group fields and symbolic positions remain unsupported.
 Cross-call dependencies and output name conflicts are unchecked. Synthetic
 inventory matches do not verify engine behavior or release compatibility.
 

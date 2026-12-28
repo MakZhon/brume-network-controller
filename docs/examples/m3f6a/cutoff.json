@@ -1,0 +1,4 @@
+{
+  "schema": 1, "method": "wssize_fixer", "transport": "tcp", "event": "data",
+  "arguments": [{"key": "cutoff", "value": {"mode": "n", "value": 0}}]
+}

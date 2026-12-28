@@ -1,0 +1,7 @@
+{
+  "schema": 1, "method": "fake", "transport": "tcp", "event": "data",
+  "arguments": [
+    {"key": "blob", "value": "sample"},
+    {"key": "tls_mod", "value": [{"kind": "dupsid"}, {"kind": "padencap"}, {"kind": "rndsni"}]}
+  ]
+}

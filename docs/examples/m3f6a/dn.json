@@ -1,0 +1,4 @@
+{
+  "schema": 1, "method": "dht_dn", "transport": "udp", "event": "dht",
+  "arguments": [{"key": "dn", "value": 64}]
+}
