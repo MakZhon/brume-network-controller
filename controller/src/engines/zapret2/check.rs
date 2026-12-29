@@ -38,7 +38,7 @@ pub(super) enum Value {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Argument<'a> {
+pub(super) struct Argument<'a> {
     key: String,
     // Select the decoder only after looking up the field in the catalog.
     #[serde(borrow)]
@@ -47,7 +47,7 @@ struct Argument<'a> {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Inventory {
+pub(super) struct Inventory {
     release: Option<String>,
     #[serde(default)]
     complete: bool,
@@ -58,16 +58,39 @@ struct Inventory {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Call<'a> {
-    schema: u8,
-    method: String,
-    transport: Transport,
-    event: Event,
+pub(super) struct Call<'a> {
+    pub(super) schema: u8,
+    pub(super) method: String,
+    pub(super) transport: Transport,
+    pub(super) event: Event,
     #[serde(borrow)]
-    arguments: Vec<Argument<'a>>,
+    pub(super) arguments: Vec<Argument<'a>>,
     #[serde(default)]
-    group_arguments: Vec<groups::GroupInput>,
-    inventory: Option<Inventory>,
+    pub(super) group_arguments: Vec<groups::GroupInput>,
+    pub(super) inventory: Option<Inventory>,
+}
+
+// Internal evidence for a data step. Kept out of the single-call wire format.
+pub(super) struct DataScope {
+    pub http: bool,
+    pub tls: bool,
+    pub quic: bool,
+}
+
+pub(super) struct Checked<'a> {
+    pub data_scope: DataScope,
+    pub method: &'a Definition,
+    pub report: Report,
+    pub inputs: BTreeMap<String, String>,
+    pub outputs: BTreeMap<String, String>,
+}
+
+pub(super) enum Location {
+    Method,
+    Context,
+    Groups,
+    Arguments,
+    Argument(usize),
 }
 
 #[derive(Serialize, Debug, PartialEq)]
@@ -145,7 +168,11 @@ impl Field {
 }
 
 impl Inventory {
-    fn compare(&self, method: &Definition, resources: BTreeSet<String>) -> Result<Compatibility> {
+    pub(super) fn compare(
+        &self,
+        method: &Definition,
+        resources: BTreeSet<String>,
+    ) -> Result<Compatibility> {
         if self.release.as_deref().is_some_and(|s| !id(s))
             || self.libraries.as_ref().is_some_and(|v| !identifiers(v, 64))
             || self
@@ -230,10 +257,22 @@ impl Catalog {
             }
             self.group_catalog.shape_error(&shape)
         })?;
+        Ok(self
+            .validate_call(call, &shape, &mut Location::Method)?
+            .report)
+    }
+
+    pub(super) fn validate_call(
+        &self,
+        call: Call<'_>,
+        shape: &serde_json::Value,
+        location: &mut Location,
+    ) -> Result<Checked<'_>> {
         if call.schema != SCHEMA {
             return Err("unsupported schema".into());
         }
         let m = &self.method(&call.method)?.definition;
+        *location = Location::Context;
         if !m.transports.contains(&call.transport)
             || (!m.events.is_empty() && !m.events.contains(&call.event))
             || matches!(
@@ -250,6 +289,7 @@ impl Catalog {
             }
             return Err("incompatible transport or event".into());
         }
+        *location = Location::Groups;
         let checked_groups = self.group_catalog.check(
             m,
             call.transport,
@@ -265,8 +305,10 @@ impl Catalog {
         let mut urgent_boundaries = BTreeMap::new();
         let mut checked = BTreeSet::new();
         let mut numbers = BTreeMap::new();
-        let mut resources = BTreeSet::new();
+        let mut inputs = BTreeMap::new();
+        let mut outputs = BTreeMap::new();
         for (index, arg) in call.arguments.iter().enumerate() {
+            *location = Location::Argument(index);
             let p = m
                 .parameters
                 .iter()
@@ -313,7 +355,10 @@ impl Catalog {
             }
             match (&p.field, value) {
                 (Field::Resource, Value::Text(name)) => {
-                    resources.insert(name);
+                    inputs.insert(p.key.clone(), name);
+                }
+                (Field::OutputResource, Value::Text(name)) => {
+                    outputs.insert(p.key.clone(), name);
                 }
                 (_, Value::Number(n)) => {
                     numbers.insert(&p.key, n);
@@ -321,6 +366,7 @@ impl Catalog {
                 _ => {}
             }
         }
+        *location = Location::Arguments;
         for p in &m.parameters {
             if p.required && !checked.contains(&p.key) {
                 return Err(format!("required: {}", p.key));
@@ -334,24 +380,37 @@ impl Catalog {
             }
         }
         let compatibility = match &call.inventory {
-            Some(i) => i.compare(m, resources)?,
+            Some(i) => i.compare(m, inputs.values().cloned().collect())?,
             None => Compatibility::Unknown,
         };
-        Ok(Report {
-            valid: true,
-            checked: checked.into_iter().collect(),
-            declared_groups_only: m
-                .groups
-                .iter()
-                .filter(|g| !checked_groups.contains_key(*g))
-                .cloned()
-                .collect(),
-            checked_groups,
-            symbolic_positions: symbolic.finish(),
-            urgent_boundaries,
-            release: call.inventory.and_then(|i| i.release),
-            compatibility,
-            tested: false,
+        // finish() omits the symbolic report for a numeric-only step.
+        // Preserve the payload restrictions even in that case.
+        let data_scope = DataScope {
+            http: symbolic.permits(Event::HttpRequest),
+            tls: symbolic.permits(Event::ClientHello),
+            quic: payload.is_none_or(|v| v.iter().any(|p| p == "quic_initial")),
+        };
+        Ok(Checked {
+            data_scope,
+            method: m,
+            inputs,
+            outputs,
+            report: Report {
+                valid: true,
+                checked: checked.into_iter().collect(),
+                declared_groups_only: m
+                    .groups
+                    .iter()
+                    .filter(|g| !checked_groups.contains_key(*g))
+                    .cloned()
+                    .collect(),
+                checked_groups,
+                symbolic_positions: symbolic.finish(),
+                urgent_boundaries,
+                release: call.inventory.and_then(|i| i.release),
+                compatibility,
+                tested: false,
+            },
         })
     }
 }

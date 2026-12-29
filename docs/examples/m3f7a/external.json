@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "strategy": {
+    "id": "sample-external",
+    "revision": 1,
+    "name": "Готовый образец",
+    "transport": "tcp",
+    "event": "client_hello",
+    "steps": [
+      {
+        "id": "use",
+        "method": "fake",
+        "arguments": [{"key": "blob", "value": "sample"}],
+        "inputs": [{"key": "blob", "source": "external"}]
+      }
+    ]
+  },
+  "inventory": {
+    "release": "fixture",
+    "complete": true,
+    "libraries": ["zapret-lib.lua", "zapret-antidpi.lua"],
+    "loaded_functions": ["fake"],
+    "resources": ["sample"]
+  }
+}

@@ -110,7 +110,7 @@ fn bounded(dir: &File, name: &str, limit: u64) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-fn valid_id(id: &str) -> bool {
+pub(crate) fn valid_id(id: &str) -> bool {
     (1..=48).contains(&id.len())
         && id
             .bytes()

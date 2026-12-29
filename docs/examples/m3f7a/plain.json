@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "strategy": {
+    "id": "sample-plain",
+    "revision": 2,
+    "name": "Без ресурсов",
+    "transport": "tcp",
+    "event": "data",
+    "steps": [
+      {"id": "first", "method": "multisplit", "arguments": [{"key": "pos", "value": [1, 1]}, {"key": "optional", "value": false}]},
+      {"id": "second", "method": "multisplit", "arguments": [{"key": "pos", "value": [2]}]}
+    ]
+  }
+}

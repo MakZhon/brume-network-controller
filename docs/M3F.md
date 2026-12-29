@@ -1,5 +1,140 @@
 # M3F · Сервисы и привязки стратегий
 
+## M3F.7a · Проверка стратегии из нескольких шагов
+
+Независимое техническое ревью завершено. R1 воспроизведено на исходном CLI
+и закрыто: при `data` шаг только для HTTP больше не оставляет неопределённым
+результат сравнения с явным TLS. Смешанная цепочка HTTP и TLS в обоих порядках
+сохраняет `needs_review`.
+
+В WSL прошли 596 проверок внешнего oracle (228 `assess`, 179 `check`,
+189 ожидаемых отказов), включая 200 проверок R1 с 26 случаями
+`no_applicable_step`. Прошли 13 тестов CLI стратегии и 5 целевых Rust-тестов.
+Ручная приёмка UI и аппаратная проверка M3E открыты. Сохранение и выдача
+ревизий, HTTP API, UI, импорт ресурсов и исполнение шагов в этап не входят.
+Создать JSON можно с нуля. Для `check` не нужна копия `.args`.
+
+```bash
+cargo build --locked --manifest-path controller/Cargo.toml --example m3f_strategy --example m3f_match
+p=controller/target/debug/examples/m3f_strategy
+d=docs/examples/m3f7a
+r=docs/examples/m3f2
+"$p" check < "$d/chain.json"
+"$p" check < "$d/external.json"
+"$p" assess "$r/copies" "$r/demo.json" youtube-video-tcp < "$d/chain.json"
+"$p" assess "$r/copies" "$r/demo.json" youtube-video-quic < "$d/chain.json"
+cargo test --locked --manifest-path controller/Cargo.toml --features lab --lib engines::zapret2::strategy
+python3 docs/examples/m3f7a/test_strategy.py -v
+```
+
+### Как читать примеры
+
+- В [chain.json](examples/m3f7a/chain.json) шаг `prepare` вызывает
+  `tls_client_hello_clone` с выходом `blob: sample_copy`. Шаг `use` вызывает
+  `fake` с таким же именем входа и ссылкой
+  `{"key":"blob","source":"step","step_id":"prepare"}`. При пустом списке
+  внешних ресурсов результат — `valid: true`, `compatibility: "fixture_match"`,
+  `tested: false`. Изменять порядок зависимых шагов нельзя.
+- В [external.json](examples/m3f7a/external.json) шаг `use` ссылается на
+  `sample` через `{"key":"blob","source":"external"}`. Опись подтверждает
+  имя (`fixture_match`). Если заменить `resources` на `[]`, получим
+  `compatibility: {"missing":["resource:sample"]}` и
+  `missing_steps: {"resource:sample":["use"]}`. Без описи оба примера дают
+  `unknown`. Присутствие имени в описи не восстанавливает удалённый шаг.
+- В [plain.json](examples/m3f7a/plain.json) два независимых вызова одного
+  метода без ресурсов. Сохраняются порядок, повтор позиции, явный `false`
+  и отсутствие второго флага. Перестановка меняет порядок в `steps`.
+
+### Снимок, контекст и границы
+
+Запрос содержит `schema: 1`, `strategy` и необязательную `inventory`.
+В снимок входят `id`, `revision` (целое 1…4294967295 из фикстуры), `name`
+(не пустое после trim, до 128 байт), необязательное `description` (до 1024
+байт), общие `transport`, `event` и `steps`. Текст измеряется в UTF-8 до
+обрезки пробелов, управляющие символы запрещены. ID стратегии и шагов:
+1–48 символов ASCII, буквы, цифры, `-`, `_`. ID шагов уникальны внутри снимка.
+Опись и выбор правила остаются вне снимка.
+
+Каждый шаг содержит `id`, `method`, `arguments`, при необходимости
+`group_arguments` и `inputs`. Условия M3F.6d применяются отдельно к каждому
+вызову. Для каждого переданного `resource` нужна ровно одна ссылка по `key`.
+У `step` обязателен `step_id`, у `external` он запрещён. `output_resource`
+объявляет имя после проверки всех входов шага. Например, `fallback` читается,
+а `blob` у того же `tls_client_hello_clone` создаётся. `pattern` и
+`seqovl_pattern` также требуют источников. Имена ресурсов следуют M3F.6.
+Повторное чтение допустимо. Нельзя повторить выход или использовать его имя
+как внешнее в любом порядке. Даже `optional: true` требует корректных ссылок.
+
+Лимиты включительны: весь stdin с пробелами и переводами строк — 256 КиБ
+(читается максимум ещё один байт для обнаружения превышения), 1–32 шага,
+каждый — 16 КиБ от `{` до `}` включительно по исходному JSON, с внутренними
+пробелами и escape-последовательностями. Опись учитывается один раз на запрос.
+На шаг до 32 ссылок, 32 собственных аргументов, 7 групп и 34 общих ключей.
+Лимиты списков и описи прежние. Только именованные записи, без неизвестных
+полей, `null`, дублей, альтернативных тегов и второго документа.
+
+В [библиотеке](../controller/src/engines/zapret2/strategy.rs)
+`Catalog::check_strategy` возвращает `Result<Report, Diagnostic>`.
+Заимствованные `RawValue` сохраняют исходные записи до выбора типа: форма
+проверяется отдельно, Serde видит и экранированные дубли. Общее ядро
+`validate_call` передаёт проверенные имена по типам полей. Индекс ID помогает
+объяснить ошибки, таблица выходов пополняется по порядку. Таблицы принадлежат
+запросу. Новых зависимостей, фоновых задач и общего изменяемого состояния нет.
+
+### Три независимых результата
+
+1. `valid`, `strategy_id`, `revision`, контекст и `steps` по порядку.
+   Для каждого шага указаны `id`, `number` с единицы, `method`, `inputs`,
+   `outputs` (ключ → имя), проверенные ключи, группы, символьные ограничения,
+   границы `urp` и `warnings`. `execution_unverified` означает отсутствие
+   испытания, `message_unknown` — неопределённость сообщения в `data`,
+   `result_not_guaranteed` — статическую связь без гарантии создания байтов.
+   Условия разных шагов могут различаться. Всегда `tested: false`.
+2. `compatibility`: для полной описи сверяются библиотеки и функции всех
+   шагов и только внешние ресурсы. Отсутствующие зависимости отсортированы
+   без дублей, `missing_steps` перечисляет затронутые ID по порядку.
+   Неполная опись даёт `unknown`. Проверяются только имена.
+3. `Report::assess` добавляет `binding` с `id`, `service_id`, `component_id`,
+   `status`, `reason`. Используется `policy::preview` с лимитом каталога
+   256 КиБ и проверками M3A, включая отказ для `partial`. Выбирается активный
+   ID без замены назначения, копии или группы. Первая команда `assess` даёт
+   `needs_review / protocol_unspecified` (порт 443 недостаточен), вторая —
+   `incompatible / transport_mismatch`. При совпавшем транспорте TCP
+   `client_hello` + TLS и `http_request` + HTTP дают `compatible / protocol_match`.
+   Обратные пары и DHT + QUIC дают `incompatible / protocol_mismatch`.
+   Для `data` проверяются ограничения `payload` и маркеров каждого шага.
+   Если все шаги исключают явный протокол правила, результат —
+   `incompatible / no_applicable_step`. Например, один шаг только для
+   HTTP при правиле TLS. Если допустим хотя бы один шаг, сохраняется
+   `needs_review / event_uncertain`. Это не гарантирует выполнение цепочки.
+   При отсутствии протокола по-прежнему возвращается `protocol_unspecified`.
+   Остальные неопределённые события дают `needs_review / event_uncertain`.
+
+### Диагностика CLI
+
+`Report::json_line` ограничивает готовый JSON с завершающим LF до 512 КиБ
+до записи в stdout. Завершённый анализ, включая `missing` и `incompatible`,
+даёт код 0. При ошибке модели, чтения или лимита — ненулевой код, пустой
+stdout и одна запись stderr. Пример после перестановки шагов `chain.json`:
+
+```json
+{"code":"forward_reference","message":"Шаг 1 использует результат шага 2. Переместите шаг подготовки выше.","path":"strategy.steps[0].inputs[0].step_id","step_number":1,"step_id":"use","related_step_id":"prepare"}
+```
+
+`path` указывает поле или запись (индексы от нуля, `$` — весь запрос).
+Номер шага и корректные ID добавляются, когда известны.
+
+| Коды | Что проверить |
+|---|---|
+| `usage`, `read_error`, `catalog_error` | Команду, чтение ввода, встроенный справочник |
+| `request_limit`, `step_limit`, `report_limit` | Размер запроса, шага или ответа |
+| `invalid_request`, `invalid_strategy`, `invalid_step`, `duplicate_step` | JSON, схему, поля снимка, формат и уникальность ID |
+| `unknown_method`, `invalid_context`, `invalid_groups`, `invalid_argument`, `invalid_arguments` | Метод, транспорт и событие, зависимости групп, ключи, значения и обязательные параметры |
+| `invalid_input`, `missing_input`, `unexpected_input` | Форму, наличие и уникальность ссылок |
+| `unknown_step`, `self_reference`, `forward_reference` | Наличие и порядок производителя |
+| `no_output`, `output_mismatch`, `duplicate_output`, `ambiguous_resource` | Выход производителя, совпадение и уникальность имён |
+| `invalid_inventory`, `invalid_policy`, `binding_not_active` | Опись, каталог с копиями M3A, наличие включённого правила |
+
 ## M3F.6d · Позиция срочного байта
 
 Реализовано и проверено локально в WSL. Независимое техническое ревью завершено.
@@ -454,8 +589,8 @@ cargo run --locked --manifest-path controller/Cargo.toml --example m3f_methods -
   `range` включительны. Значения по умолчанию движка не подставляются.
 - Ревизия `bnc-2026-12-27.2` различает входной `resource` и выходной
   `output_resource`. Для `tls_client_hello_clone.blob` обязательно имя результата.
-  Его отсутствие среди ресурсов поставки допустимо. Зависимости между вызовами
-  и конфликты имён в общей цепочке пока не проверяются.
+  Его отсутствие среди ресурсов поставки допустимо. Одиночный `m3f_methods`
+  не проверяет связи между вызовами и конфликты имён. Для этого есть M3F.7a.
 - `sni_first` и `sni_last` принимают имя хоста (`hostname`). Подмножество BNC
   допускает ASCII-буквы, цифры и внутренние дефисы, метки по 1–63 байта,
   всего до 253 байт, без завершающей точки и IP-литералов.

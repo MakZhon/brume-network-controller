@@ -214,6 +214,10 @@ impl SymbolicPositions {
         }
     }
 
+    pub(super) fn permits(&self, context: Event) -> bool {
+        self.possible_contexts.contains(&context)
+    }
+
     pub(super) fn finish(self) -> Option<Self> {
         (!self.items.is_empty()).then_some(self)
     }

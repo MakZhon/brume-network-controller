@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "strategy": {
+    "id": "sample-chain",
+    "revision": 1,
+    "name": "Учебная копия",
+    "transport": "tcp",
+    "event": "client_hello",
+    "steps": [
+      {
+        "id": "prepare",
+        "method": "tls_client_hello_clone",
+        "arguments": [{"key": "blob", "value": "sample_copy"}]
+      },
+      {
+        "id": "use",
+        "method": "fake",
+        "arguments": [{"key": "blob", "value": "sample_copy"}],
+        "inputs": [{"key": "blob", "source": "step", "step_id": "prepare"}]
+      }
+    ]
+  },
+  "inventory": {
+    "release": "fixture",
+    "complete": true,
+    "libraries": ["zapret-lib.lua", "zapret-antidpi.lua"],
+    "loaded_functions": ["tls_client_hello_clone", "fake"],
+    "resources": []
+  }
+}

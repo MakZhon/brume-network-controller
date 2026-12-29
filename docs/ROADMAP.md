@@ -86,9 +86,13 @@ of temporary M3E rules before another hardware experiment.
 | [M3F.6b](M3F.md) (implemented locally; independent technical review complete) | Seven shared parameter groups for one offline call | 34 documented keys, 31 available in the BNC subset. Verify transport, event, dependencies and method membership. |
 | [M3F.6c](M3F.md) (implemented locally; independent technical review complete) | Eight typed symbolic markers across seven single fields and four lists | Preserve numeric calls and intersect TCP marker contexts across fields, event and explicit payload. |
 | [M3F.6d](M3F.md) (implemented locally; independent technical review complete) | Separate `oob.urp` type alongside the 11 existing `position`/`positions` pairs | Preserve omission and numeric reports; check boundaries and wrapped markers. [Audit](M3F6_PARAMETER_AUDIT.md): 26 methods, 86 own keys, seven groups, 31 of 34 shared fields available. |
-| M3F.7 (proposed) | Library of built-in, user and imported strategies. Rust validates ordered method calls and values. Svelte renders catalog forms, descriptions, call order and technical parameters. | Build from scratch, reopen from a rule and save a separate variant. Meet the [method preview criteria](M3F.md) below. Editing a shared strategy leaves other rules unchanged without consent. |
-| M3F.8 (proposed) | Offline subset import, export preview and synthetic search results linked to the library | Reimport preserves meaning and order. Unknown parts stay visible and block application. Repeated results reuse the same strategy. |
-| M3G | Supervised engine control and independent recovery in isolation | Verify revision, rollback on timeout, process loss and reboot before hardware use. |
+| [M3F.7a](M3F.md) (implemented locally) | Offline Rust snapshot and ordered calls with explicit resource sources, inventory and separate active binding assessment | Validate from scratch; identify the misplaced producer. Independent technical review complete; R1 closed. |
+| M3F.7b (planned) | Local SQLite, migrations, library, immutable revisions, resource registry, bounded history model and authenticated, authorized HTTP API in one stage | Verify transactions, recovery, size and ARM64 suitability before considering device use. |
+| M3F.7c (planned) | Svelte [builder](mockups/Brume-M3F7.html) for all 26 methods, family diagrams, sources and resource management | Build from scratch or a copy, reopen from a rule. Separate saving and assignment. Stop for the owner's first walkthrough in the running controller. |
+| M3F.7d (planned) | Integration and manual acceptance, including the [method preview criteria](M3F.md) | Reopen a saved copy after restart. Assigning it in the draft changes exactly one rule; neighbors retain their assignments. |
+| M3F.8 (planned) | Structured offline subset import, dependency bundles, missing resource diagnostics, export preview and synthetic search results linked to the library | Reimport preserves meaning and order. Unknown parts stay visible and block application. Repeated results reuse the same strategy. |
+| M3G | Supervised engine control and independent recovery in isolation after manual UI acceptance and explicit owner direction | Verify revision, rollback on timeout, process loss and reboot before hardware use. |
+| M3G.1 (planned, separate approval) | Controlled real-site trial in a test environment with a reproducible problem | Compare two revisions of an owner-built strategy and a control, verify restoration. |
 | M3H | Persistent installation and opt-in migration | Validate startup, LAN canary, removal and recovery. Keep external rules under owner control. |
 
 **M3F.6:** independent technical review complete; R1–R4 closed in catalog
@@ -107,23 +111,35 @@ All 3,526 CLI checks in `m3f6c_oracle.py` passed (`list`: 1, `show`: 26,
 `check`: 2,479, `rejected`: 1,020).
 `positions-2026-12-28.1` validates one call. Physical byte positions remain
 unresolved; `data` requires context verification even with a single candidate.
-Cross-call dependencies and output name conflicts are unchecked. Synthetic
+The single-call validator leaves cross-call dependencies and output name conflicts unchecked. Synthetic
 inventory matches do not verify engine behavior or release compatibility.
 
 **M3F.6d:** R1 closed. A valid `urp` now preserves group diagnostics on malformed
 calls. All 716 CLI checks in `m3f6d_oracle.py` passed (`list`: 1, `show`: 26,
 `check`: 338, `rejected`: 351). M3F Demo and M3E hardware verification remain open.
 
+**M3F.7a:** independent technical review complete; R1 reproduced and closed.
+For `data`, an explicit protocol excluded by every step now yields
+`incompatible / no_applicable_step`. The external oracle passed 596 cases
+(228 `assess`, 179 `check`, 189 expected rejections), including 200 R1 cases
+with 26 protocol exclusions. Local WSL checks passed: 33 zapret2 Rust tests
+(five strategy tests), 13 strategy CLI tests, 32 previous Python tests and
+unchanged oracle totals of 495, 1,899, 1,276, 3,526 and 716. `make test`
+passed 249 Rust and 42 frontend tests. `make lint`, `make build` and `make brume`
+passed locally. Cross-compilation provides no hardware evidence. Owner acceptance, M3F Demo
+and M3E verification remain open. `m3f_methods` still checks one call
+within 16 KiB; only `m3f_strategy` checks ordered links and shared names.
+
 The agreed [M3F.7 mockup](mockups/Brume-M3F7.html) is a visual reference.
-M3F.7–8 remain local proposals; work has not started. The M3F.7 builder must
+M3F.7b and later stages require separate owner direction. The M3F.7 builder must
 support symbolic markers alongside numeric positions, both individually and in
 lists, and explain why unknown markers are rejected. Keep `service_id` and
 `component_id` separate and retain M3A copy/group references. Future assignments
 must record the tested revision and dependencies automatically, without manual
 hash entry. Revalidate after file replacement or group reordering. M3F.6 embeds
-JSON method descriptions. Strategy library format and persistent storage remain open.
+JSON method descriptions. M3F.7a revisions are positive fixture numbers only.
 
-**M3F.7b storage (proposed; separate owner decision required).** Keep the router
+**M3F.7b storage (planned; separate owner decision required).** Keep the router
 autonomous per [architecture §7](ARCHITECTURE.md). A local JSON file was an
 earlier alternative. First prototype SQLite transactions for a single-device
 library and bounded history in WSL. Evaluate ARM64 musl support, binary size,
@@ -141,7 +157,8 @@ counted attempts, or “Нет данных” with no denominator. Separate syn
 real observations, TCP and QUIC, OUTPUT and FORWARD, and different versions.
 Show validation separately from trials; avoid a strategy-wide `is_working` flag.
 
-After model selection, study PostgreSQL separately in WSL with the same synthetic
+Defer all PostgreSQL work until the full MVP is complete. Only then study it
+separately in WSL with the same synthetic
 series or explicit offline import of anonymized records. Practice migrations,
 foreign keys, transactions, idempotent reimport, indexes, window functions and
 `EXPLAIN ANALYZE`. Compare SQL and Rust reports on identical series. The MVP
@@ -168,6 +185,21 @@ draft and library actions with synthetic results are available in this workflow.
    unchanged. Show that a probe of `r1.googlevideo.com` covers only one host in the rule.
 4. With engine control, request trial application separately, confirm after
    verification and optionally pin the revision.
+
+**M3G.1 (future only).** This plan authorizes no real trials. Require a
+separate owner decision, a test environment reproducing the problem and,
+before another hardware experiment, M3E verification that temporary rules
+are gone. Protect external queue 200 and serialize competing trials.
+Keep **«Сохранить»**, **«Проверить»** and **«Применить»** separate. The owner
+builds a strategy from scratch, saves and tests v1, edits parameters, saves
+v2 and compares both on the same target under comparable conditions. A built-in
+candidate alone cannot satisfy acceptance. Link each attempt to its exact
+revision, dependencies, protocol and path. Record the control, expected content
+retrieval, repeatability and restoration after completion, cancellation or
+failure. Separate controller probes from client browser observations. JSON
+validation, HTTP 200 and queue counters cannot establish page availability.
+Report an inconclusive result without a reproducible issue or comparable data.
+M3H installation and recovery, full M3 and guarded M4 retain their existing gates.
 
 The following goals and acceptance gate apply to full M3:
 

@@ -2,6 +2,7 @@
 mod check;
 mod groups;
 mod positions;
+pub mod strategy;
 pub use check::{Compatibility, MAX_INPUT, Report};
 pub use positions::{SymbolicPositions, UrgentBoundary};
 use serde::{Deserialize, Serialize};
