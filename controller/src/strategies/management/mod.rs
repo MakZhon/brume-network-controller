@@ -9,6 +9,8 @@ use std::{
 
 mod disk;
 mod http;
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+mod library;
 #[cfg(test)]
 mod tests;
 mod watchdog;

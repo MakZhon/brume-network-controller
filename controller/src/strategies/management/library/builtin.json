@@ -1,0 +1,15 @@
+[
+  {"id":"split","revision":1,"name":"Разделение имени","transport":"tcp","event":"client_hello","steps":[
+    {"id":"split","method":"multisplit","arguments":[{"key":"pos","value":[{"marker":"host","offset":1}]}]}]},
+  {"id":"clone","revision":1,"name":"Копия и имитация","transport":"tcp","event":"client_hello","steps":[
+    {"id":"prepare","method":"tls_client_hello_clone","arguments":[{"key":"blob","value":"sample_copy"}]},
+    {"id":"use","method":"fake","arguments":[{"key":"blob","value":"sample_copy"}],"inputs":[{"key":"blob","source":"step","step_id":"prepare"}]}]},
+  {"id":"window","revision":1,"name":"Окно соединения","transport":"tcp","event":"client_hello","steps":[
+    {"id":"window","method":"wssize","arguments":[{"key":"wsize","value":4096}]}]},
+  {"id":"datagram","revision":1,"name":"Размер датаграммы","transport":"udp","event":"data","steps":[
+    {"id":"length","method":"udplen","arguments":[{"key":"increment","value":16}]}]},
+  {"id":"host","revision":1,"name":"Написание Host","transport":"tcp","event":"http_request","steps":[
+    {"id":"case","method":"http_hostcase","arguments":[{"key":"spell","value":"hOsT"}]}]},
+  {"id":"udp","revision":1,"name":"Шаблон для UDP","transport":"udp","event":"data","steps":[
+    {"id":"send","method":"fake","arguments":[{"key":"blob","value":"demo_udp"}],"inputs":[{"key":"blob","source":"external"}]}]}
+]

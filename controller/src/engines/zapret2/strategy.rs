@@ -191,7 +191,7 @@ impl Report {
         })
     }
 
-    pub fn assess(mut self, copies: &Path, catalog: &[u8], id: &str) -> Result<Self> {
+    pub fn assess(self, copies: &Path, catalog: &[u8], id: &str) -> Result<Self> {
         let inactive = || {
             Diagnostic::new(
                 "binding_not_active",
@@ -208,15 +208,24 @@ impl Report {
         })?;
         let id = policy::BindingId::try_from(id.to_owned()).map_err(|_| inactive())?;
         let row = rows.into_iter().find(|r| r.id == id).ok_or_else(inactive)?;
+        Ok(self.assess_rule(id, row.target, row.filter))
+    }
+
+    pub(crate) fn assess_rule(
+        mut self,
+        id: policy::BindingId,
+        target: policy::ComponentKey,
+        filter: policy::TrafficFilter,
+    ) -> Self {
         use policy::Protocol::{Http, Quic, Tls};
         let transport = match self.transport {
             Transport::Tcp => policy::Transport::Tcp,
             Transport::Udp => policy::Transport::Udp,
         };
-        let (status, reason) = if transport != row.filter.transport {
+        let (status, reason) = if transport != filter.transport {
             ("incompatible", "transport_mismatch")
         } else {
-            match (self.event, row.filter.protocol) {
+            match (self.event, filter.protocol) {
                 (Event::ClientHello, Some(Tls)) | (Event::HttpRequest, Some(Http)) => {
                     ("compatible", "protocol_match")
                 }
@@ -232,11 +241,11 @@ impl Report {
         };
         self.binding = Some(Binding {
             id,
-            target: row.target,
+            target,
             status,
             reason,
         });
-        Ok(self)
+        self
     }
 
     pub fn json_line(&self) -> Result<Vec<u8>> {
@@ -394,6 +403,15 @@ impl Chain {
 }
 
 impl Catalog {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    pub(crate) fn checked_snapshot(&self, bytes: &[u8]) -> Result<(Value, Report)> {
+        let report = self.check_strategy(bytes)?;
+        report.json_line()?;
+        let snapshot = serde_json::to_value(parse(bytes)?.strategy)
+            .map_err(|_| Diagnostic::new("invalid_request", "Ошибка снимка", "strategy"))?;
+        Ok((snapshot, report))
+    }
+
     pub fn check_strategy(&self, bytes: &[u8]) -> Result<Report> {
         let request = parse(bytes)?;
         let inventory = request.inventory.map(inventory).transpose()?;

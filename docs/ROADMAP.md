@@ -87,7 +87,7 @@ of temporary M3E rules before another hardware experiment.
 | [M3F.6c](M3F.md) (implemented locally; independent technical review complete) | Eight typed symbolic markers across seven single fields and four lists | Preserve numeric calls and intersect TCP marker contexts across fields, event and explicit payload. |
 | [M3F.6d](M3F.md) (implemented locally; independent technical review complete) | Separate `oob.urp` type alongside the 11 existing `position`/`positions` pairs | Preserve omission and numeric reports; check boundaries and wrapped markers. [Audit](M3F6_PARAMETER_AUDIT.md): 26 methods, 86 own keys, seven groups, 31 of 34 shared fields available. |
 | [M3F.7a](M3F.md) (implemented locally) | Offline Rust snapshot and ordered calls with explicit resource sources, inventory and separate active binding assessment | Validate from scratch; identify the misplaced producer. Independent technical review complete; R1 closed. |
-| M3F.7b (planned) | Local SQLite, migrations, library, immutable revisions, resource registry, bounded history model and authenticated, authorized HTTP API in one stage | Verify transactions, recovery, size and ARM64 suitability before considering device use. |
+| [M3F.7b](M3F7B.md) (implemented locally) | Linux/glibc manage-local SQLite library, migrations, immutable revisions, derived resource references, bounded audit and authenticated HTTP API | Independent technical review complete; R1/R2 closed. Owner acceptance open. No SQLite on the musl target. |
 | M3F.7c (planned) | Svelte [builder](mockups/Brume-M3F7.html) for all 26 methods, family diagrams, sources and resource management | Build from scratch or a copy, reopen from a rule. Separate saving and assignment. Stop for the owner's first walkthrough in the running controller. |
 | M3F.7d (planned) | Integration and manual acceptance, including the [method preview criteria](M3F.md) | Reopen a saved copy after restart. Assigning it in the draft changes exactly one rule; neighbors retain their assignments. |
 | M3F.8 (planned) | Structured offline subset import, dependency bundles, missing resource diagnostics, export preview and synthetic search results linked to the library | Reimport preserves meaning and order. Unknown parts stay visible and block application. Repeated results reuse the same strategy. |
@@ -131,7 +131,7 @@ and M3E verification remain open. `m3f_methods` still checks one call
 within 16 KiB; only `m3f_strategy` checks ordered links and shared names.
 
 The agreed [M3F.7 mockup](mockups/Brume-M3F7.html) is a visual reference.
-M3F.7b and later stages require separate owner direction. The M3F.7 builder must
+M3F.7c and later stages require separate owner direction. The M3F.7 builder must
 support symbolic markers alongside numeric positions, both individually and in
 lists, and explain why unknown markers are rejected. Keep `service_id` and
 `component_id` separate and retain M3A copy/group references. Future assignments
@@ -139,15 +139,26 @@ must record the tested revision and dependencies automatically, without manual
 hash entry. Revalidate after file replacement or group reordering. M3F.6 embeds
 JSON method descriptions. M3F.7a revisions are positive fixture numbers only.
 
-**M3F.7b storage (planned; separate owner decision required).** Keep the router
-autonomous per [architecture §7](ARCHITECTURE.md). A local JSON file was an
-earlier alternative. First prototype SQLite transactions for a single-device
-library and bounded history in WSL. Evaluate ARM64 musl support, binary size,
-memory, write frequency, file limits and recovery after interruption or disk
-exhaustion. No installation on Brume. Bound raw events in memory; retain trial
-summaries and aggregates under age and size caps. Avoid per-packet writes.
+**M3F.7b review.** R1 preserves confirmations when shared list definitions
+are reordered. R2 checks contiguous revision histories, step array shape and
+length, and selected revisions against their rules on open. The independent
+oracle reproduced both findings (39 SQL, 50 HTTP) and passed after the fix
+(39 SQL, 57 HTTP). WSL checks passed: 13 library HTTP tests, 7 library Rust
+tests, 256 Rust and 42 frontend tests overall in `make test`, all six prior
+CLI oracles, 45 earlier Python tests, lint, host and musl builds.
+Owner acceptance, M3F Demo and M3E hardware verification remain open.
 
-Store strategies, immutable revisions, series and individual attempts. Record
+**M3F.7b storage.** The WSL prototype preserves exact version assignments,
+including disabled rules. Local tests covered competing writes, rollback,
+quotas, process restart and M3C availability under contention. See the
+[measurements and limitations](M3F7B.md). No installation on Brume.
+Resource files and trial history remain deferred. Keep the router autonomous
+per [architecture §7](ARCHITECTURE.md). Before device use evaluate ARM64 musl
+SQLite support, memory and flash costs and power-loss recovery.
+
+**Future trials (separate assignment).** Bound raw events in memory; retain
+trial summaries and aggregates under age and size caps. Avoid per-packet writes.
+Link series and individual attempts to immutable strategy revisions. Record
 engine and dependency versions, target, rule, distinct `service_id` and
 `component_id`, network, source, path, protocol and time per series. Keep raw
 outcome, observations, control state and exclusion reason per attempt; distinguish

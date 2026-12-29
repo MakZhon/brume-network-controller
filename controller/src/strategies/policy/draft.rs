@@ -3,7 +3,7 @@ use super::*;
 use crate::strategies::{ARGS_LIMIT, MAX_FILES, projection};
 use data_encoding::BASE64;
 
-const BASE: &[u8] = include_bytes!("../../../../docs/examples/m3f2/demo.json");
+pub(crate) const BASE: &[u8] = include_bytes!("../../../../docs/examples/m3f2/demo.json");
 const DEMO: &[u8] = include_bytes!("../../../../docs/examples/m3f2/copies/demo.args");
 
 #[derive(Deserialize)]
@@ -32,14 +32,45 @@ struct Report<'a, P, Q> {
     explanation: Option<Q>,
 }
 
+fn demo_registry() -> Registry {
+    let mut registry = Registry::default();
+    registry.copies.push(projection("demo".into(), DEMO));
+    registry
+}
+
+pub(crate) type Rules = BTreeMap<String, (BindingId, ComponentKey, TrafficFilter)>;
+
+pub(crate) fn library_rules(input: &[u8]) -> Result<Rules, Error> {
+    let catalog = parse_catalog(input)?;
+    if objects(&catalog) > 512 {
+        return Err(Error::Limit);
+    }
+    let mut rows = Rules::new();
+    catalog.resolve_with(&demo_registry(), |id, target, filter| {
+        rows.insert(id.0.clone(), (id.clone(), target.clone(), filter));
+    })?;
+    Ok(rows)
+}
+
+fn objects(catalog: &Catalog) -> usize {
+    catalog
+        .services
+        .iter()
+        .map(|s| 1 + s.components.len())
+        .sum::<usize>()
+        + catalog.domain_lists.len()
+        + catalog.ip_lists.len()
+        + catalog.strategies.len()
+        + catalog.bindings.len()
+}
+
 pub(crate) fn evaluate(input: &[u8]) -> Result<Vec<u8>, String> {
     let wire::Object(input): wire::Object<Input> =
         serde_json::from_slice(input).map_err(|_| "Неверный формат запроса")?;
     if input.copies.len() >= MAX_FILES {
         return Err("Максимум 16 копий вместе с demo".into());
     }
-    let mut registry = Registry::default();
-    registry.copies.push(projection("demo".into(), DEMO));
+    let mut registry = demo_registry();
     let mut total = 0;
     for upload in input.copies {
         if !valid_id(&upload.id) || registry.copies.iter().any(|c| c.id == upload.id) {
@@ -59,16 +90,7 @@ pub(crate) fn evaluate(input: &[u8]) -> Result<Vec<u8>, String> {
         registry.copies.push(projection(upload.id, &bytes));
     }
     let catalog = parse_catalog(input.catalog.as_bytes()).map_err(|e| e.to_string())?;
-    let objects = catalog
-        .services
-        .iter()
-        .map(|s| 1 + s.components.len())
-        .sum::<usize>()
-        + catalog.domain_lists.len()
-        + catalog.ip_lists.len()
-        + catalog.strategies.len()
-        + catalog.bindings.len();
-    if objects > 512 {
+    if objects(&catalog) > 512 {
         return Err("До 512 объектов в каталоге".into());
     }
     let base = parse_catalog(BASE)

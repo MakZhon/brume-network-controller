@@ -1,5 +1,10 @@
 # Brume Network Controller (BNC)
 
+**[M3F.7b · Локальная библиотека стратегий](docs/M3F7B.md)** — авторизованный
+HTTP API `manage-local` в WSL/Linux glibc. Версии и выбор правила сохраняются
+в `local/m3f7/library.sqlite3`. UI прежний. [Демонстрация](docs/examples/m3f7b/test_library.py)
+создаёт свой временный стенд и проверяет перезапуск без обращения к Brume.
+
 **[M3F.5 · Изоляция правил и ручная приёмка](docs/M3F.md)** — десять запросов
 до и после замены стратегии Video TCP, проверка отмены и чек-лист M3F Demo.
 

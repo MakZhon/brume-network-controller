@@ -203,6 +203,14 @@ fn domain(value: &str) -> Option<String> {
 
 impl Catalog {
     fn resolve(self, registry: &Registry) -> Result<Engine, Error> {
+        self.resolve_with(registry, |_, _, _| {})
+    }
+
+    fn resolve_with(
+        self,
+        registry: &Registry,
+        mut observe: impl FnMut(&BindingId, &ComponentKey, TrafficFilter),
+    ) -> Result<Engine, Error> {
         let mut lists = Lists::new(self.domain_lists, self.ip_lists)?;
         let mut services = BTreeMap::new();
         let mut components = BTreeMap::new();
@@ -274,6 +282,7 @@ impl Catalog {
                 Some(wire::Object(input)) => lists.expand(input)?,
                 None => Selector::default(),
             };
+            observe(&binding.id, &target, filter);
             if !binding.enabled {
                 continue;
             }

@@ -8,6 +8,8 @@ use axum::{
 };
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+mod local;
 
 struct Session {
     _owner: File,
@@ -18,6 +20,8 @@ struct Session {
     slots: Arc<tokio::sync::Semaphore>,
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     draft_slots: Arc<tokio::sync::Semaphore>,
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    library: local::Worker,
 }
 
 pub fn start(addr: SocketAddrV4) -> io::Result<Router> {
@@ -41,6 +45,8 @@ pub fn start(addr: SocketAddrV4) -> io::Result<Router> {
         slots: Arc::new(tokio::sync::Semaphore::new(8)),
         #[cfg(all(target_os = "linux", target_env = "gnu"))]
         draft_slots: Arc::new(tokio::sync::Semaphore::new(2)),
+        #[cfg(all(target_os = "linux", target_env = "gnu"))]
+        library: local::Worker::start(),
     });
     let routes = Router::new()
         .route("/api/v1/management/state", get(handle))
@@ -49,7 +55,10 @@ pub fn start(addr: SocketAddrV4) -> io::Result<Router> {
         .route("/api/v1/management/confirm", post(handle))
         .route("/api/v1/management/rollback", post(handle));
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
-    let routes = routes.route("/api/v1/management/draft", post(draft));
+    let routes = routes.route("/api/v1/management/draft", post(draft)).route(
+        "/api/v1/management/library/{operation}",
+        axum::routing::any(local::handle),
+    );
     Ok(routes.with_state(session))
 }
 
