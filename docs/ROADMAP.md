@@ -88,7 +88,7 @@ of temporary M3E rules before another hardware experiment.
 | [M3F.6d](M3F.md) (implemented locally; independent technical review complete) | Separate `oob.urp` type alongside the 11 existing `position`/`positions` pairs | Preserve omission and numeric reports; check boundaries and wrapped markers. [Audit](M3F6_PARAMETER_AUDIT.md): 26 methods, 86 own keys, seven groups, 31 of 34 shared fields available. |
 | [M3F.7a](M3F.md) (implemented locally) | Offline Rust snapshot and ordered calls with explicit resource sources, inventory and separate active binding assessment | Validate from scratch; identify the misplaced producer. Independent technical review complete; R1 closed. |
 | [M3F.7b](M3F7B.md) (implemented locally) | Linux/glibc manage-local SQLite library, migrations, immutable revisions, derived resource references, bounded audit and authenticated HTTP API | Independent technical review complete; R1/R2 closed. Owner acceptance open. No SQLite on the musl target. |
-| M3F.7c (planned) | Svelte [builder](mockups/Brume-M3F7.html) for all 26 methods, family diagrams, sources and resource management | Build from scratch or a copy, reopen from a rule. Separate saving and assignment. Stop for the owner's first walkthrough in the running controller. |
+| [M3F.7c](M3F7C.md) (implemented locally) | Svelte library and builder for 26 methods, shared previews, resource references and version history | Saving and assignment are separate. Independent technical review complete; R1–R4 closed. Owner's first walkthrough and acceptance open. |
 | M3F.7d (planned) | Integration and manual acceptance, including the [method preview criteria](M3F.md) | Reopen a saved copy after restart. Assigning it in the draft changes exactly one rule; neighbors retain their assignments. |
 | M3F.8 (planned) | Structured offline subset import, dependency bundles, missing resource diagnostics, export preview and synthetic search results linked to the library | Reimport preserves meaning and order. Unknown parts stay visible and block application. Repeated results reuse the same strategy. |
 | M3G | Supervised engine control and independent recovery in isolation after manual UI acceptance and explicit owner direction | Verify revision, rollback on timeout, process loss and reboot before hardware use. |
@@ -131,13 +131,22 @@ and M3E verification remain open. `m3f_methods` still checks one call
 within 16 KiB; only `m3f_strategy` checks ordered links and shared names.
 
 The agreed [M3F.7 mockup](mockups/Brume-M3F7.html) is a visual reference.
-M3F.7c and later stages require separate owner direction. The M3F.7 builder must
+M3F.7d and later stages require separate owner direction. The M3F.7 builder must
 support symbolic markers alongside numeric positions, both individually and in
 lists, and explain why unknown markers are rejected. Keep `service_id` and
 `component_id` separate and retain M3A copy/group references. Future assignments
 must record the tested revision and dependencies automatically, without manual
 hash entry. Revalidate after file replacement or group reordering. M3F.6 embeds
 JSON method descriptions. M3F.7a revisions are positive fixture numbers only.
+
+**M3F.7c review.** The synthetic API oracle reproduced and then verified
+fixes for revision counts, ambiguous labels, the rule retained after draft
+cancellation and mobile marker clipping at 1440, 1280 and 390 px.
+Separate Chromium runs with local HTTP and temporary SQLite confirmed
+the pinned v1 after restart and the full marker label on mobile.
+The updated UI distinguishes duplicate names with `manual-strategy-N` while
+retaining `user-N` in HTTP and SQLite. The updated oracle passed at all three
+widths, along with 256 Rust and 51 Node tests. Owner acceptance, M3F Demo and M3E remain open.
 
 **M3F.7b review.** R1 preserves confirmations when shared list definitions
 are reordered. R2 checks contiguous revision histories, step array shape and

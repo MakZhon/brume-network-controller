@@ -1,0 +1,194 @@
+{
+  "schema": 1,
+  "dataset": "demo",
+  "clients": [
+    "192.168.8.42"
+  ],
+  "window_ms": 5000,
+  "wait_ms": 1500,
+  "flows": [
+    {
+      "id": 1,
+      "client": "192.168.8.42",
+      "client_port": 50001,
+      "remote": "203.0.113.53",
+      "remote_port": 53,
+      "transport": "udp",
+      "goal": "dns",
+      "existing": false,
+      "complete": true,
+      "domain": "feed.example",
+      "events": [
+        {
+          "ms": 5,
+          "kind": "dns_query",
+          "bytes": 60
+        },
+        {
+          "ms": 18,
+          "kind": "dns_answer",
+          "bytes": 117
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "client": "192.168.8.42",
+      "client_port": 50002,
+      "remote": "203.0.113.20",
+      "remote_port": 443,
+      "transport": "tcp",
+      "goal": "tls",
+      "existing": false,
+      "complete": true,
+      "domain": "feed.example",
+      "events": [
+        {
+          "ms": 10,
+          "kind": "syn",
+          "bytes": 60
+        },
+        {
+          "ms": 30,
+          "kind": "syn_ack",
+          "bytes": 60
+        },
+        {
+          "ms": 31,
+          "kind": "ack_out",
+          "bytes": 52
+        },
+        {
+          "ms": 47,
+          "kind": "client_hello",
+          "bytes": 928
+        },
+        {
+          "ms": 68,
+          "kind": "ack_in",
+          "bytes": 52
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "client": "192.168.8.42",
+      "client_port": 50003,
+      "remote": "203.0.113.31",
+      "remote_port": 443,
+      "transport": "udp",
+      "goal": "udp_reply",
+      "existing": false,
+      "complete": true,
+      "domain": null,
+      "events": [
+        {
+          "ms": 500,
+          "kind": "udp_out",
+          "bytes": 1240
+        },
+        {
+          "ms": 1640,
+          "kind": "udp_out",
+          "bytes": 1240
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "client": "192.168.8.42",
+      "client_port": 50004,
+      "remote": "203.0.113.40",
+      "remote_port": 443,
+      "transport": "tcp",
+      "goal": "tcp_data",
+      "existing": true,
+      "complete": true,
+      "domain": "images.example",
+      "events": [
+        {
+          "ms": 780,
+          "kind": "data_out",
+          "bytes": 712
+        },
+        {
+          "ms": 807,
+          "kind": "ack_in",
+          "bytes": 52
+        },
+        {
+          "ms": 870,
+          "kind": "data_in",
+          "bytes": 1472
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "client": "192.168.8.42",
+      "client_port": 50005,
+      "remote": "203.0.113.31",
+      "remote_port": 443,
+      "transport": "tcp",
+      "goal": "connect",
+      "existing": false,
+      "complete": true,
+      "domain": null,
+      "events": [
+        {
+          "ms": 820,
+          "kind": "syn",
+          "bytes": 60
+        },
+        {
+          "ms": 864,
+          "kind": "reset_in",
+          "bytes": 40
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "client": "192.168.8.42",
+      "client_port": 50006,
+      "remote": "203.0.113.54",
+      "remote_port": 443,
+      "transport": "tcp",
+      "goal": "tcp_data",
+      "existing": true,
+      "complete": false,
+      "domain": "assets.example",
+      "events": [
+        {
+          "ms": 1160,
+          "kind": "data_out",
+          "bytes": 179
+        },
+        {
+          "ms": 1200,
+          "kind": "ack_in",
+          "bytes": 52
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "client": "192.168.8.42",
+      "client_port": 50007,
+      "remote": "203.0.113.61",
+      "remote_port": 443,
+      "transport": "udp",
+      "goal": "udp_reply",
+      "existing": false,
+      "complete": true,
+      "domain": null,
+      "events": [
+        {
+          "ms": 4900,
+          "kind": "udp_out",
+          "bytes": 72
+        }
+      ]
+    }
+  ]
+}

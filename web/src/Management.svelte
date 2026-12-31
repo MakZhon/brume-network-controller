@@ -1,10 +1,23 @@
 <script lang="ts">
-  import { onMount } from 'svelte'
-  import { RefreshCw, History, GitCompare, LockKeyhole } from '@lucide/svelte'
+  import { onMount, tick } from 'svelte'
+  import { RefreshCw, History, GitCompare, LockKeyhole, Layers, Waypoints, LayoutGrid, CircleHelp, Settings2, LogOut, FlaskConical } from '@lucide/svelte'
+  import Library from './library/Library.svelte'
+  import './library/library.css'
   import { compare } from './internet'
   import Differences from './Differences.svelte'
   import Editor from './draft/Editor.svelte'
-  let editing = $state(false)
+  let page = $state(0)
+  let library=$state<ReturnType<typeof Library>>()
+  const sections=['Стратегии','Правила','Методы','Как начать','Редактор сервисов','Управление стендом']
+  const icons=[Layers,Waypoints,LayoutGrid,CircleHelp,GitCompare,Settings2]
+  function navigate(i:number){
+    if(pending||busy)return
+    library?.leave(()=>{
+      page=i
+      if(i===4)visited=true
+      window.scrollTo(0,0)
+    })
+  }
   let visited = $state(false)
   import { management, outcomes, StandError, type Preview, type Report, type Revision } from './management'
 
@@ -19,10 +32,13 @@
   let reading = false
   const stand = $derived(report?.state)
   const pending = $derived(stand?.pending)
+  const editing = $derived(page===4 && !pending)
   const remaining = $derived(Math.ceil((report?.remaining_ms ?? 0) / 1000))
 
   function logout() {
-    visited = editing = false
+    visited = false
+    page = 0
+    reading = false
     readId++
     token = input = message = error = ''
     report = preview = undefined
@@ -48,8 +64,12 @@
         preview = undefined
         message = 'Состояние изменилось. Сравните версии заново.'
       }
+      const entering=data.state.pending&&!pending
       report = data
-      if (data.state.pending) editing = false
+      if (entering) {
+        if(page===4)page=5
+        void tick().then(()=>document.getElementById('decision')?.focus())
+      }
       error = ''
     } catch (e) {
       if (id === readId) failure(e)
@@ -107,18 +127,43 @@
   </details>
 {/snippet}
 
-<div class="title-row">
-  <h1>{editing ? 'Сервисы и стратегии' : 'Стратегии → Управление'}</h1>
-  {#if report}
-    <button class="refresh" onclick={()=>{visited=true; editing=!editing}} disabled={busy || !!pending}><GitCompare size={16}/>{editing ? 'Управление' : 'Редактор сервисов'}</button>
-    {#if !editing}<button class="refresh" onclick={read} disabled={busy}><RefreshCw size={16}/>Обновить</button>{/if}
-    <button onclick={logout} disabled={busy}>Выйти</button>
-  {/if}
-</div>
+<div class:workspace={!!report}>
 {#if report}
-  <div hidden={!editing}>{#if editing || visited}<Editor {token} active={editing}/>{/if}</div>
+  <aside class="side">
+    <div class="logo"><svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">
+      <path fill="#5744d2" d="M1 19l15 8 15-8v5l-15 8-15-8Z"/><path fill="#8069ee" d="M1 11l15 8 15-8v5l-15 8-15-8Z"/>
+      <path fill="#6753e4" fill-rule="evenodd" d="M1 8l15-8 15 8-15 8Zm9 0 6 3 6-3-6-3Z"/></svg>Brume</div>
+    <div class="kicker">Управление</div>
+    {#each sections as section,i}
+      {@const Icon=icons[i]}
+      <button class:lower={i===3} class:technical={i>3} aria-current={(pending?5:page)===i?'page':undefined}
+        disabled={busy||!!pending} onclick={()=>navigate(i)}><Icon size={18}/>{section}</button>
+    {/each}
+  </aside>
+  <div class="lib topbar">
+    <span class="local"><FlaskConical/>Локальная библиотека · Трафик Brume не меняется</span>
+    <div class="row">
+      {#if page<4&&!pending}<button class="icon" aria-label="Перечитать библиотеку" onclick={()=>library?.refresh()}><RefreshCw/></button>{/if}
+      <button class="small" onclick={()=>library?.leave(logout)} disabled={busy||!!pending}><LogOut/>Выйти</button>
+    </div>
+  </div>
+  {#if error&&!pending&&page!==5}<p class="notice error">{error}</p>{/if}
+  <div hidden={page>=4||!!pending}>
+    <Library bind:this={library} {token} bind:page active={!pending&&page<4} expired={()=>failure(new StandError(401))}/>
+  </div>
+  <div class="container" hidden={!editing}>
+    {#if editing || visited}
+      <div class="title-row"><h1>Сервисы и стратегии</h1></div>
+      <p class="notice">Временный каталог вкладки · Изменения не сохраняются в библиотеке и исчезнут при перезагрузке.</p>
+      <Editor {token} active={editing}/>
+    {/if}
+  </div>
 {/if}
-<div hidden={editing && !pending}>
+<div class="container" hidden={!!report&&page!==5&&!pending}>
+<div class="title-row">
+  <h1>{report?'Управление стендом':'Brume · Стратегии'}</h1>
+  {#if report}<button class="refresh" onclick={read} disabled={busy}><RefreshCw size={16}/>Обновить</button>{/if}
+</div>
 <p class="notice"><strong>Локальный стенд · Brume не изменяется</strong> · Движок имитируется</p>
 {#if error}<p role="alert" class="notice error">{error}</p>{/if}
 {#if message}<p role="status" class="notice">{message}</p>{/if}
@@ -144,7 +189,7 @@
   {#if pending}
     {@const op = { id: pending.id, generation: pending.generation }}
     <section class="card">
-      <h2>{pending.stage === 'waiting' ? 'Ожидает решения' : 'Подготовка и проверка'}</h2>
+      <h2 id="decision" tabindex="-1">{pending.stage === 'waiting' ? 'Ожидает решения' : 'Подготовка и проверка'}</h2>
       <div class="versions">
         <div>База возврата {@render revision(pending.from)}</div>
         <div>Кандидат {@render revision(pending.to)}</div>
@@ -212,6 +257,7 @@
   </section>
 {/if}
 
+</div>
 </div>
 <style>
   @media(max-width:700px){

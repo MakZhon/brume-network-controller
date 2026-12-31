@@ -90,6 +90,7 @@
   <title>Brume Network Controller{live?.source === 'internet' ? ' · Интернет' : live ? live.source === 'lab' ? ' · Loopback' : ' · OpenWrt' : snapshot ? ' · MOCK' : ''}</title>
 </svelte:head>
 
+{#if !managing}
 <header>
   <div class="container header-content">
     <div class="brand">
@@ -103,9 +104,7 @@
       <span>Brume</span><span class="byline">Network Controller</span>
     </div>
     <nav aria-label="Разделы">
-      {#if managing}
-        <span style="display:flex;align-items:center;gap:8px"><Layers size={17}/> Стратегии</span>
-      {:else if live?.source === 'internet'}
+      {#if live?.source === 'internet'}
         <button aria-current={!showStrategies ? 'page' : undefined} onclick={() => showStrategies = false}>
           <Globe size={17}/>Интернет
         </button>
@@ -122,9 +121,6 @@
       {/if}
     </nav>
     <div class="mode">
-      {#if managing}
-        <span class="mock"><FlaskConical size={16}/> Стенд</span>
-      {:else}
       <span class="lock"><LockKeyhole size={15} />Только чтение</span>
       {#if live?.source === 'internet'}
         <span class="mock">Linux / WSL · IPv4</span>
@@ -145,12 +141,12 @@
           </select>
         </label>
       {/if}
-      {/if}
     </div>
   </div>
 </header>
+{/if}
 
-<main class="container">
+<main class:container={!managing}>
   {#if managing}
     <Management/>
   {:else if live?.source === 'internet'}
