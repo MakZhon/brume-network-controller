@@ -35,11 +35,11 @@ pub struct Session {
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Flow {
-    id: u32,
-    client: IpAddr,
-    client_port: u16,
+    pub(super) id: u32,
+    pub(super) client: IpAddr,
+    pub(super) client_port: u16,
     pub remote: IpAddr,
-    remote_port: u16,
+    pub(super) remote_port: u16,
     #[serde(deserialize_with = "tag")]
     pub transport: Transport,
     #[serde(deserialize_with = "tag")]
@@ -65,7 +65,7 @@ pub enum Goal {
     TcpData,
     UdpReply,
 }
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Event {
     pub ms: u32,
@@ -120,13 +120,13 @@ impl Kind {
         }
     }
 }
-fn good_ip(a: &IpAddr) -> bool {
+pub(super) fn good_ip(a: &IpAddr) -> bool {
     !a.is_unspecified()
         && !a.is_multicast()
         && !matches!(a,IpAddr::V4(x) if x.is_broadcast())
         && !matches!(a,IpAddr::V6(x) if x.to_ipv4_mapped().is_some())
 }
-fn domain_ok(s: &str) -> bool {
+pub(super) fn domain_ok(s: &str) -> bool {
     s.len() <= 253
         && s.parse::<IpAddr>().is_err()
         && s.split('.').all(|p| {

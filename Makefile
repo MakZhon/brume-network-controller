@@ -16,6 +16,16 @@ lab: web-build
 internet: web-build
 	BNC_MODE=internet cargo run $(CARGO_MANIFEST) --locked --features dashboard
 
+.PHONY: brume-live
+brume-live: web-build
+	CC_aarch64_unknown_linux_musl="$(CURDIR)/scripts/zig-cc" \
+	AR_aarch64_unknown_linux_musl="$(CURDIR)/scripts/zig-ar" \
+	cargo rustc $(CARGO_MANIFEST) --locked --release --features dashboard,probe-live --target aarch64-unknown-linux-musl \
+		--target-dir controller/target/live --bin brume-controller -- -C linker=rust-lld
+	grep -aq 'BNC_PROBE_LAN' controller/target/live/aarch64-unknown-linux-musl/release/brume-controller
+	grep -aq '/api/v1/probe/start' controller/target/live/aarch64-unknown-linux-musl/release/brume-controller
+	! grep -aEq 'probe-fixture|PRIVATE-PROBE-CHECK|sqlite3_open' controller/target/live/aarch64-unknown-linux-musl/release/brume-controller
+
 brume: web-build
 	CC_aarch64_unknown_linux_musl="$(CURDIR)/scripts/zig-cc" \
 	AR_aarch64_unknown_linux_musl="$(CURDIR)/scripts/zig-ar" \

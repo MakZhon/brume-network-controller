@@ -54,6 +54,22 @@ The controller must not modify existing queue 200 until an explicit, reviewed mi
 
 ### HealthMonitor / Probe
 
+[Probe Live](PROBE_LIVE.md) is an explicitly selected Linux mode in the same
+binary. It builds a separate Axum router on IPv4 loopback. Only the static
+dashboard and a mode marker are public. The API shares request authorization
+and random secret generation with M3C; it never initializes the management
+store, SQLite, collectors, engine adapters or site probes. One worker owns a
+receive-only source and transient parser state. It publishes counters and
+bounded reports to the owning tab. Start requires exact addresses in the
+operator's LAN scope. Activation follows successful socket filter installation.
+No packet trace, name history or result is persisted. Offload and capture gaps
+limit conclusions. No result affects incidents, strategy ranking or revisions.
+One owner-scoped decision receipt permits an exact retry until the next
+start or clear. Live checks initial TCP sequence numbers before classification.
+Tuple-local gaps affect matching attempts; unlocated losses affect the window.
+Bounded diagnostic milestones survive truncation of the 128-event display.
+The Replay validator and its synthetic contract remain separate.
+
 The [M2 design](BNC_M2.md) separates the M1 read journal from measurement history. One collector owns the measurement state. API handlers read snapshots. No GET feeds the incident classifier. M2A models this without a scheduler. M2B and M2C remain local and synthetic. The following table describes the longer-term design.
 
 Three independent levels:

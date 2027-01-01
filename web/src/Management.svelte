@@ -2,14 +2,16 @@
   import { onMount, tick } from 'svelte'
   import { RefreshCw, History, GitCompare, LockKeyhole, Layers, Waypoints, LayoutGrid, CircleHelp, Settings2, LogOut, FlaskConical } from '@lucide/svelte'
   import Library from './library/Library.svelte'
+  import { Radar } from '@lucide/svelte'
+  import Probe from './probe/Probe.svelte'
   import './library/library.css'
   import { compare } from './internet'
   import Differences from './Differences.svelte'
   import Editor from './draft/Editor.svelte'
   let page = $state(0)
   let library=$state<ReturnType<typeof Library>>()
-  const sections=['Стратегии','Правила','Методы','Как начать','Редактор сервисов','Управление стендом']
-  const icons=[Layers,Waypoints,LayoutGrid,CircleHelp,GitCompare,Settings2]
+  const sections=['Стратегии','Правила','Методы','Как начать','Редактор сервисов','Управление стендом','Зондирование']
+  const icons=[Layers,Waypoints,LayoutGrid,CircleHelp,GitCompare,Settings2,Radar]
   function navigate(i:number){
     if(pending||busy)return
     library?.leave(()=>{
@@ -134,14 +136,14 @@
       <path fill="#5744d2" d="M1 19l15 8 15-8v5l-15 8-15-8Z"/><path fill="#8069ee" d="M1 11l15 8 15-8v5l-15 8-15-8Z"/>
       <path fill="#6753e4" fill-rule="evenodd" d="M1 8l15-8 15 8-15 8Zm9 0 6 3 6-3-6-3Z"/></svg>Brume</div>
     <div class="kicker">Управление</div>
-    {#each sections as section,i}
+    {#each [0,1,2,6,3,4,5] as i}
       {@const Icon=icons[i]}
-      <button class:lower={i===3} class:technical={i>3} aria-current={(pending?5:page)===i?'page':undefined}
-        disabled={busy||!!pending} onclick={()=>navigate(i)}><Icon size={18}/>{section}</button>
+      <button class:lower={i===3} class:technical={i===4||i===5} aria-current={(pending?5:page)===i?'page':undefined}
+        disabled={busy||!!pending} onclick={()=>navigate(i)}><Icon size={18}/>{sections[i]}</button>
     {/each}
   </aside>
   <div class="lib topbar">
-    <span class="local"><FlaskConical/>Локальная библиотека · Трафик Brume не меняется</span>
+    <span class="local"><FlaskConical/>{page===6&&!pending?'Учебные данные · Сбор трафика выключен':'Локальная библиотека · Трафик Brume не меняется'}</span>
     <div class="row">
       {#if page<4&&!pending}<button class="icon" aria-label="Перечитать библиотеку" onclick={()=>library?.refresh()}><RefreshCw/></button>{/if}
       <button class="small" onclick={()=>library?.leave(logout)} disabled={busy||!!pending}><LogOut/>Выйти</button>
@@ -150,6 +152,9 @@
   {#if error&&!pending&&page!==5}<p class="notice error">{error}</p>{/if}
   <div hidden={page>=4||!!pending}>
     <Library bind:this={library} {token} bind:page active={!pending&&page<4} expired={()=>failure(new StandError(401))}/>
+  </div>
+  <div hidden={page!==6||!!pending}>
+    <Probe {token} expired={()=>failure(new StandError(401))}/>
   </div>
   <div class="container" hidden={!editing}>
     {#if editing || visited}

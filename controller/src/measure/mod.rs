@@ -19,7 +19,7 @@ use crate::health::{
 use attempt::{Attempt, Stop};
 use fallback::{Download, Report};
 use probe::Reading;
-#[cfg(feature = "lab")]
+#[cfg(any(feature = "lab", test))]
 use probe::Target;
 pub(crate) use profile::Profile;
 use serde::Serialize;
@@ -110,7 +110,7 @@ impl Sample {
     }
 }
 
-#[cfg(feature = "lab")]
+#[cfg(any(feature = "lab", test))]
 pub(crate) async fn demo(stream: StreamKey, seq: u64) -> Option<Sample> {
     use server::Mode;
     let listener = server::bind().await;
@@ -127,6 +127,24 @@ pub(crate) async fn demo(stream: StreamKey, seq: u64) -> Option<Sample> {
             .run(fallback::Plan::Fallback)
             .await;
     Sample::new(stream, seq, [a, b], pair)
+}
+
+// Exercise the original lab path in test builds even when only probe-live
+// is enabled. This fixture owns both ends on 127.0.0.1.
+#[tokio::test]
+async fn lab_download_is_independent_of_passive_observation() {
+    let sample = demo(
+        StreamKey {
+            probe_id: "local".into(),
+            path: crate::health::Path::Loopback,
+            family: crate::health::Family::V4,
+        },
+        1,
+    )
+    .await
+    .unwrap();
+    assert_eq!(sample.transfer.result, "received");
+    assert_eq!(sample.transfer.protocol, Some(Protocol::Http3));
 }
 
 #[cfg(test)]

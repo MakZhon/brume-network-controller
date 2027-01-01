@@ -1,3 +1,4 @@
+mod access;
 pub mod api;
 pub mod collector;
 pub mod domain;
@@ -5,6 +6,7 @@ pub mod engines;
 pub mod health;
 mod measure;
 pub mod platform;
+pub mod probe;
 mod store;
 mod strategies;
 pub use strategies::management;

@@ -72,6 +72,13 @@ impl Verdict {
 // Input consists of one correlated attempt per flow. Silence is evaluated only
 // after a visible initiating event. Retries restart the conservative wait bound.
 pub fn classify(f: &Flow, window: u32, wait: u32) -> Verdict {
+    classify_inner(f, window, wait, false)
+}
+#[cfg(any(feature = "lab", feature = "probe-live"))]
+pub(super) fn packet_verdict(f: &Flow, window: u32, wait: u32) -> Verdict {
+    classify_inner(f, window, wait, true)
+}
+fn classify_inner(f: &Flow, window: u32, wait: u32, packets: bool) -> Verdict {
     use Kind::*;
     let mut v = Verdict::new();
     let mut since = None;
@@ -143,8 +150,10 @@ pub fn classify(f: &Flow, window: u32, wait: u32) -> Verdict {
                     ClientHello => (Step::ClientHello, Step::ServerHello),
                     _ => (Step::DataOut, Step::DataIn),
                 };
+                // The packet decoder requires ACK for data-bearing segments.
+                // Replay describes individual events and still needs explicit ACK.
                 if matches!(e.kind, ClientHello | DataOut)
-                    && matches!(v.last, Some(Step::Syn | Step::SynAck))
+                    && (v.last == Some(Step::Syn) || (!packets && v.last == Some(Step::SynAck)))
                 {
                     ambiguous = true;
                 }

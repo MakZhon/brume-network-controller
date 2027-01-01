@@ -384,6 +384,24 @@ mod tests {
         let collector = Internet::new(config, client, Registry::default()).unwrap();
         // No worker and no DNS: reading the router alone must not start a cycle.
         let app = crate::api::internet(collector.subscribe());
+        for op in [
+            "capabilities",
+            "start",
+            "status",
+            "stop",
+            "clear",
+            "result",
+            "decide",
+        ] {
+            let req = Request::post(format!("/api/v1/probe/{op}"))
+                .body(Body::empty())
+                .unwrap();
+            assert_eq!(app.clone().oneshot(req).await.unwrap().status(), 404);
+        }
+        let probe = Request::post("/api/v1/management/probe/replay")
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(app.clone().oneshot(probe).await.unwrap().status(), 404);
         for (path, status) in [
             ("/api/v1/status", 200),
             ("/api/v1/status?url=ignored", 400),

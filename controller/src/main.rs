@@ -40,6 +40,7 @@ enum StartupError {
 fn listen_address(mode: &str, address: &str) -> Result<SocketAddrV4, StartupError> {
     if !matches!(mode, "mock" | "openwrt" | "internet" | "manage-local")
         && !(cfg!(feature = "lab") && mode == "lab")
+        && !(cfg!(all(feature = "probe-live", target_os = "linux")) && mode == "probe-live")
     {
         return Err(StartupError::Mode);
     }
@@ -71,6 +72,11 @@ async fn serve() -> Result<(), StartupError> {
     let addr = listen_address(&mode.to_string_lossy(), &address.to_string_lossy())?;
     let listener = TcpListener::bind(addr).await?;
     let (app, collector) = match mode.to_str() {
+        #[cfg(all(feature = "probe-live", target_os = "linux"))]
+        Some("probe-live") => {
+            brume_controller::probe::live::serve(listener, addr, shutdown_signal()).await?;
+            return Ok(());
+        }
         Some("manage-local") => {
             let routes =
                 tokio::task::spawn_blocking(move || brume_controller::management::start(addr))

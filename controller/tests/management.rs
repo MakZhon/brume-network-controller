@@ -2,6 +2,9 @@
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 #[path = "management/isolation.rs"]
 mod isolation;
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[path = "management/probe.rs"]
+mod probe;
 
 use serde_json::{Value, json};
 use std::{

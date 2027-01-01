@@ -10,6 +10,8 @@ use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 mod local;
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+mod probe;
 
 struct Session {
     _owner: File,
@@ -20,6 +22,8 @@ struct Session {
     slots: Arc<tokio::sync::Semaphore>,
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     draft_slots: Arc<tokio::sync::Semaphore>,
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    probe_slots: Arc<tokio::sync::Semaphore>,
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     library: local::Worker,
 }
@@ -46,6 +50,8 @@ pub fn start(addr: SocketAddrV4) -> io::Result<Router> {
         #[cfg(all(target_os = "linux", target_env = "gnu"))]
         draft_slots: Arc::new(tokio::sync::Semaphore::new(2)),
         #[cfg(all(target_os = "linux", target_env = "gnu"))]
+        probe_slots: Arc::new(tokio::sync::Semaphore::new(2)),
+        #[cfg(all(target_os = "linux", target_env = "gnu"))]
         library: local::Worker::start(),
     });
     let routes = Router::new()
@@ -55,10 +61,13 @@ pub fn start(addr: SocketAddrV4) -> io::Result<Router> {
         .route("/api/v1/management/confirm", post(handle))
         .route("/api/v1/management/rollback", post(handle));
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
-    let routes = routes.route("/api/v1/management/draft", post(draft)).route(
-        "/api/v1/management/library/{operation}",
-        axum::routing::any(local::handle),
-    );
+    let routes = routes
+        .route("/api/v1/management/probe/replay", post(probe::handle))
+        .route("/api/v1/management/draft", post(draft))
+        .route(
+            "/api/v1/management/library/{operation}",
+            axum::routing::any(local::handle),
+        );
     Ok(routes.with_state(session))
 }
 
@@ -81,27 +90,7 @@ enum Action {
 }
 
 fn authorize(s: &Session, req: &Request) -> Result<(), StatusCode> {
-    let headers = req.headers();
-    let exact = |name: header::HeaderName, value: &str| {
-        let mut all = headers.get_all(name).iter();
-        all.next().is_some_and(|h| h.as_bytes() == value.as_bytes()) && all.next().is_none()
-    };
-    if !exact(header::HOST, &s.host) || req.uri().query().is_some() {
-        return Err(StatusCode::FORBIDDEN);
-    }
-    if !exact(header::AUTHORIZATION, &s.bearer) {
-        return Err(StatusCode::UNAUTHORIZED);
-    }
-    if req.method() == Method::GET {
-        return Ok(());
-    }
-    if req.method() != Method::POST || !exact(header::ORIGIN, &format!("http://{}", s.host)) {
-        return Err(StatusCode::FORBIDDEN);
-    }
-    if !exact(header::CONTENT_TYPE, "application/json") {
-        return Err(StatusCode::UNSUPPORTED_MEDIA_TYPE);
-    }
-    Ok(())
+    crate::access::authorize(&s.host, &s.bearer, req)
 }
 
 #[cfg(all(target_os = "linux", target_env = "gnu"))]

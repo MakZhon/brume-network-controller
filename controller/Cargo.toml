@@ -7,6 +7,11 @@ publish = false
 [features]
 dashboard = ["dep:include_dir"]
 lab = ["dep:rcgen"]
+probe-live = []
+
+[[example]]
+name = "probe_live_fixture"
+required-features = ["lab"]
 
 [dependencies]
 aws-lc-rs = { version = "1", default-features = false }

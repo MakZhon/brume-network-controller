@@ -20,7 +20,7 @@ pub use watchdog::recover;
 const WINDOW: u64 = 60_000;
 const HISTORY: usize = 32;
 
-fn random() -> io::Result<String> {
+pub(crate) fn random() -> io::Result<String> {
     let mut bytes = [0; 32];
     aws_lc_rs::rand::fill(&mut bytes).map_err(|_| io::Error::other("Randomness unavailable"))?;
     Ok(HEXLOWER.encode(&bytes))
